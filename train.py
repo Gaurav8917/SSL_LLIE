@@ -36,7 +36,7 @@ from s2unet.dataset import LowLightTrainDataset, PairedTestDataset
 from s2unet.losses import S2UNetLoss
 from s2unet.model import S2UNet
 from s2unet.utils import (AverageMeter, count_parameters, psnr,
-                          save_checkpoint, save_image, set_seed, ssim)
+                          save_checkpoint, set_seed, ssim)
 
 
 def parse_args():
@@ -81,44 +81,14 @@ def parse_args():
     p.add_argument("--checkerboard", action="store_true",
                    help="GAP-M1: three-view Neighbor2Neighbor sampling "
                         "(replaces gamma + Poisson)")
-    p.add_argument("--gamma_views", action="store_true",
-                   help="GAP-M1b: keep the paper's gamma brightness difference "
-                        "between the two branches while still training against "
-                        "a held-out view (needs --checkerboard)")
     p.add_argument("--noise_est", action="store_true",
                    help="GAP-A2: noise estimator (needs --checkerboard)")
     p.add_argument("--n2n_reg", type=float, default=None,
                    help="Neighbor2Neighbor regulariser weight (default 1.0, 0 = off)")
     p.add_argument("--noise_weight", type=float, default=None,
                    help="weight of the inverse-variance cross-view term (default 0.5)")
-    p.add_argument("--brightness", choices=["he", "adagamma"], default=None,
-                   help="L_R brightness target: he = paper's H(max_c I); "
-                        "adagamma = per-image gamma hitting --target_mean")
-    p.add_argument("--target_mean", type=float, default=None,
-                   help="output mean for --brightness adagamma (default 0.55)")
-    p.add_argument("--target_std", type=float, default=None,
-                   help="output std for --brightness adagamma (default 0.19; "
-                        "0 disables the contrast rescale)")
     p.add_argument("--colour_weight", type=float, default=None,
                    help="chromaticity-preservation weight (default 0 = off)")
-    p.add_argument("--cast_weight", type=float, default=None,
-                   help="gray-world colour-cast penalty on the output "
-                        "(default 0 = off; try 1.0)")
-    p.add_argument("--chroma_tv", type=float, default=None,
-                   help="dark-region chromaticity smoothness weight "
-                        "(default 0 = off; try 0.1)")
-    p.add_argument("--proposed", action="store_true",
-                   help="the proposed model: --checkerboard --noise_est "
-                        "--colour_weight 0.01 (explicit flags still override)")
-    p.add_argument("--sample_every", type=int, default=10,
-                   help="save enhanced eval images every N epochs (0 = off)")
-    p.add_argument("--random_crop", action="store_true",
-                   help="train on random native-resolution crops instead of "
-                        "resizing to patch_size x patch_size (recommended with "
-                        "--checkerboard)")
-    p.add_argument("--eval_native", action="store_true",
-                   help="monitor PSNR/SSIM at native resolution (as evaluate.py) "
-                        "instead of at patch_size x patch_size")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -143,39 +113,9 @@ def evaluate(model, loader, device):
             "psnr_y": psnr_y.avg, "ssim_y": ssim_y.avg}
 
 
-@torch.no_grad()
-def save_samples(model, low_dir, high_dir, out_dir, epoch, device):
-    """Write the enhanced test images (native resolution) after an epoch.
-
-    samples/epoch_XXX/panel/    : input | enhanced | reference, side by side
-    samples/epoch_XXX/enhanced/ : enhanced image only
-    """
-    dataset = PairedTestDataset(low_dir, high_dir, size=None)
-    root = os.path.join(out_dir, "samples", f"epoch_{epoch:03d}")
-    model.eval()
-    for i in range(len(dataset)):
-        item = dataset[i]
-        enhanced = model.enhance(item["low"].unsqueeze(0).to(device))[0].cpu()
-        save_image(torch.cat([item["low"], enhanced, item["high"]], dim=2),
-                   os.path.join(root, "panel", item["name"]))
-        save_image(enhanced, os.path.join(root, "enhanced", item["name"]))
-    model.train()
-
-
 def main():
     args = parse_args()
     cfg = get_config()
-
-    if args.proposed:
-        args.checkerboard = True
-        args.gamma_views = True
-        args.noise_est = True
-        if not args.random_crop:
-            args.random_crop = True
-        if args.brightness is None:
-            args.brightness = "adagamma"
-        if args.colour_weight is None:
-            args.colour_weight = 0.01
 
     # Apply any loss-weight overrides before anything reads the config.
     overrides = {}
@@ -190,9 +130,6 @@ def main():
     if args.checkerboard:
         cfg.degradation.use_checkerboard = True
         overrides["use_checkerboard"] = True
-    if args.gamma_views:
-        cfg.degradation.use_gamma_views = True
-        overrides["use_gamma_views"] = True
     if args.noise_est:
         cfg.degradation.use_noise_estimator = True
         overrides["use_noise_estimator"] = True
@@ -202,28 +139,9 @@ def main():
     if args.noise_weight is not None:
         cfg.degradation.noise_weight = args.noise_weight
         overrides["noise_weight"] = args.noise_weight
-    if args.brightness is not None:
-        cfg.loss.brightness_target = args.brightness
-        overrides["brightness_target"] = args.brightness
-    if args.target_mean is not None:
-        cfg.loss.target_mean = args.target_mean
-        overrides["target_mean"] = args.target_mean
-    if args.target_std is not None:
-        cfg.loss.target_std = args.target_std
-        overrides["target_std"] = args.target_std
     if args.colour_weight is not None:
         cfg.loss.colour_weight = args.colour_weight
         overrides["colour_weight"] = args.colour_weight
-    if args.cast_weight is not None:
-        cfg.loss.cast_weight = args.cast_weight
-        overrides["cast_weight"] = args.cast_weight
-    if args.chroma_tv is not None:
-        cfg.loss.chroma_tv_weight = args.chroma_tv
-        overrides["chroma_tv_weight"] = args.chroma_tv
-    if args.random_crop:
-        overrides["random_crop"] = True
-    if args.eval_native:
-        overrides["eval_native"] = True
     if args.no_gamma:
         cfg.degradation.use_gamma_auxiliary = False
         overrides["use_gamma_auxiliary"] = False
@@ -233,8 +151,7 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
 
     # ---------------------------------------------------------------- data --
-    train_set = LowLightTrainDataset(args.train_dir, size=args.patch_size,
-                                     random_crop=args.random_crop)
+    train_set = LowLightTrainDataset(args.train_dir, size=args.patch_size)
     train_loader = DataLoader(
         train_set, batch_size=args.batch_size, shuffle=True,
         num_workers=args.num_workers, drop_last=False,
@@ -246,7 +163,7 @@ def main():
         # Monitoring only.  Final numbers should come from evaluate.py, which
         # defaults to the native resolution like the authors' test.py.
         eval_set = PairedTestDataset(args.eval_low_dir, args.eval_high_dir,
-                                     size=None if args.eval_native else args.patch_size)
+                                     size=args.patch_size)
         eval_loader = DataLoader(eval_set, batch_size=1, shuffle=False,
                                  num_workers=0)
 
@@ -273,27 +190,15 @@ def main():
         print(f"Resumed from {args.resume} at epoch {start_epoch}")
 
     print(f"Device            : {device}")
-    print(f"Training images   : {len(train_set)}  (low-light only)  "
-          + ("[random native-resolution crops]" if args.random_crop
-             else "[resized to patch_size x patch_size]"))
-    print(f"Monitor eval      : "
-          + ("native resolution" if args.eval_native else f"{args.patch_size}x{args.patch_size} resized"))
+    print(f"Training images   : {len(train_set)}  (low-light only)")
     print(f"Trainable params  : {count_parameters(model):,} "
           f"({count_parameters(model) / 1e6:.4f} M)   paper Table VI: 0.1487 M")
     print(f"Unfolding stages T: {cfg.model.num_stages}")
     print(f"Gamma / s         : {cfg.degradation.gamma} / "
           f"{cfg.degradation.poisson_scale:g}")
-    if model.use_checkerboard and model.use_gamma_views:
-        print(f"Auxiliary image   : I_n = v1 ** {cfg.degradation.gamma}  "
-              f"(three-view N2N, held-out target v2 ** {cfg.degradation.gamma}; "
-              f"Poisson unused)")
-    elif model.use_checkerboard:
-        print("Auxiliary image   : none (three-view N2N sampling, both branches "
-              "same brightness; gamma/Poisson unused)")
-    else:
-        print(f"Auxiliary image   : "
-              + ("I_n = I_l ** gamma  (paper)" if cfg.degradation.use_gamma_auxiliary
-                 else "I_n = I_l  (NULL CONTROL, no gamma transform)"))
+    print(f"Auxiliary image   : "
+          + ("I_n = I_l ** gamma  (paper)" if cfg.degradation.use_gamma_auxiliary
+             else "I_n = I_l  (NULL CONTROL, no gamma transform)"))
     print(f"Loss weights      : lambda1={cfg.loss.lambda1} "
           f"lambda2={cfg.loss.lambda2} lambda3={cfg.loss.lambda3} "
           f"theta={cfg.loss.theta} mu={cfg.loss.mu}")
@@ -346,12 +251,6 @@ def main():
                                 optimizer, epoch + 1,
                                 {"best_psnr": best_psnr, "metrics": metrics})
                 line += "   <- best"
-
-        if (args.sample_every > 0 and args.eval_low_dir and args.eval_high_dir
-                and (epoch + 1) % args.sample_every == 0):
-            save_samples(model, args.eval_low_dir, args.eval_high_dir,
-                         args.out_dir, epoch + 1, device)
-            line += "  [images saved]"
 
         print(line)
         with open(log_path, "a") as fh:

@@ -19,7 +19,9 @@ used at inference.
 import torch
 import torch.nn as nn
 
-LOGVAR_MIN, LOGVAR_MAX = -9.0, 3.0
+# LOL low-light residuals have variance ~1e-4 (logvar ~ -9.2), so a floor of -9
+# saturates the estimator; leave room below the expected noise level.
+LOGVAR_MIN, LOGVAR_MAX = -14.0, 2.0
 
 
 class NoiseEstimator(nn.Module):

@@ -103,7 +103,7 @@ def run() -> bool:
     # 5: NLL optimum --------------------------------------------------------- #
     sigma = 0.02
     res = torch.randn(200000) * sigma
-    lv = torch.linspace(-9, 3, 2401)
+    lv = torch.linspace(-14, 2, 1601)
     nll = torch.stack([gaussian_nll(res, l.expand_as(res)) for l in lv[::40]])
     best = lv[::40][nll.argmin()].item()
     true_lv = 2 * torch.log(torch.tensor(sigma)).item()
@@ -111,7 +111,7 @@ def run() -> bool:
                   f"(argmin {best:.2f}, true {true_lv:.2f})")
     est = NoiseEstimator()
     ok &= _report("estimator output within bounds",
-                  bool((est(torch.rand(1, 3, 8, 8)).abs() <= 9.0).all()))
+                  bool((est(torch.rand(1, 3, 8, 8)).abs() <= 14.0).all()))
 
     # 6: one training step --------------------------------------------------- #
     for flags in ({"use_checkerboard": True},

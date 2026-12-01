@@ -226,9 +226,12 @@ def main():
     print(f"Unfolding stages T: {cfg.model.num_stages}")
     print(f"Gamma / s         : {cfg.degradation.gamma} / "
           f"{cfg.degradation.poisson_scale:g}")
-    print(f"Auxiliary image   : "
-          + ("I_n = I_l ** gamma  (paper)" if cfg.degradation.use_gamma_auxiliary
-             else "I_n = I_l  (NULL CONTROL, no gamma transform)"))
+    if model.use_checkerboard:
+        print("Auxiliary image   : none (three-view N2N sampling; gamma/Poisson unused)")
+    else:
+        print(f"Auxiliary image   : "
+              + ("I_n = I_l ** gamma  (paper)" if cfg.degradation.use_gamma_auxiliary
+                 else "I_n = I_l  (NULL CONTROL, no gamma transform)"))
     print(f"Loss weights      : lambda1={cfg.loss.lambda1} "
           f"lambda2={cfg.loss.lambda2} lambda3={cfg.loss.lambda3} "
           f"theta={cfg.loss.theta} mu={cfg.loss.mu}")

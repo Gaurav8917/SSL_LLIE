@@ -10,6 +10,8 @@ Self-supervised low-light image enhancement, built on a replication of S2UNet
 | `--checkerboard` (GAP-M1) | Three-view Neighbor2Neighbor sampling instead of gamma + Poisson. Views 0/1 are the inputs, view 2 is the target and never enters a data-fidelity step. Adds the N2N regulariser (`--n2n_reg`, default 1.0). |
 | `--noise_est` (GAP-A2) | Noise estimator trained with a Gaussian NLL on the cross-view residual; its inverse-variance weights re-weight the cross-view loss (`--noise_weight`, default 0.5). Training only, needs `--checkerboard`. |
 | `--colour_weight` | Brightness-weighted chromaticity loss (default 0 = off). |
+| `--random_crop` | Train on random native-resolution crops instead of resizing. Resizing correlates the noise of neighbouring pixels, which breaks the independence the three-view sampling needs. Recommended with `--checkerboard`. |
+| `--eval_native` | Monitor PSNR/SSIM at native resolution (as `evaluate.py` does). |
 | `--proposed` | Shortcut for `--checkerboard --noise_est --colour_weight 0.01`. |
 
 No flags = the paper's baseline.

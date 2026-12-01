@@ -50,16 +50,32 @@ def load_image(path: str, size: Optional[int] = None) -> torch.Tensor:
 class LowLightTrainDataset(Dataset):
     """Low-light images only.  Self-supervised training set."""
 
-    def __init__(self, low_dir: str, size: int = 256):
+    def __init__(self, low_dir: str, size: int = 256,
+                 random_crop: bool = False):
         self.paths = list_images(low_dir)
         self.size = size
+        # random_crop=True: cut a size x size patch from the NATIVE-resolution
+        # image instead of resizing.  Resizing smooths the sensor noise and
+        # correlates neighbouring pixels, which breaks the independence the
+        # three-view (Neighbor2Neighbor) sampling relies on.
+        self.random_crop = random_crop
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, index: int):
         path = self.paths[index]
-        return {"low": load_image(path, self.size),
+        if not self.random_crop:
+            return {"low": load_image(path, self.size),
+                    "name": os.path.basename(path)}
+        image = load_image(path, None)
+        _, h, w = image.shape
+        s = self.size
+        if h < s or w < s:                       # tiny image: fall back to resize
+            return {"low": load_image(path, s), "name": os.path.basename(path)}
+        top = int(torch.randint(0, h - s + 1, (1,)))
+        left = int(torch.randint(0, w - s + 1, (1,)))
+        return {"low": image[:, top:top + s, left:left + s].contiguous(),
                 "name": os.path.basename(path)}
 
 

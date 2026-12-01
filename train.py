@@ -94,6 +94,13 @@ def parse_args():
                         "--colour_weight 0.01 (explicit flags still override)")
     p.add_argument("--sample_every", type=int, default=10,
                    help="save enhanced eval images every N epochs (0 = off)")
+    p.add_argument("--random_crop", action="store_true",
+                   help="train on random native-resolution crops instead of "
+                        "resizing to patch_size x patch_size (recommended with "
+                        "--checkerboard)")
+    p.add_argument("--eval_native", action="store_true",
+                   help="monitor PSNR/SSIM at native resolution (as evaluate.py) "
+                        "instead of at patch_size x patch_size")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -181,7 +188,8 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
 
     # ---------------------------------------------------------------- data --
-    train_set = LowLightTrainDataset(args.train_dir, size=args.patch_size)
+    train_set = LowLightTrainDataset(args.train_dir, size=args.patch_size,
+                                     random_crop=args.random_crop)
     train_loader = DataLoader(
         train_set, batch_size=args.batch_size, shuffle=True,
         num_workers=args.num_workers, drop_last=False,
@@ -193,7 +201,7 @@ def main():
         # Monitoring only.  Final numbers should come from evaluate.py, which
         # defaults to the native resolution like the authors' test.py.
         eval_set = PairedTestDataset(args.eval_low_dir, args.eval_high_dir,
-                                     size=args.patch_size)
+                                     size=None if args.eval_native else args.patch_size)
         eval_loader = DataLoader(eval_set, batch_size=1, shuffle=False,
                                  num_workers=0)
 

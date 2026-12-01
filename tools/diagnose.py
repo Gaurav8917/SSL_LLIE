@@ -31,8 +31,8 @@ adaptation is worth only 0.34 dB.
 
 The catch, also measured here: the correct curve is not inferable from the
 input.  The best correlation between the oracle gamma and any input statistic
-is +0.51 (saturated fraction); a leave-one-out fit on it scores 12.79 dB, below
-the histogram prior.  The reference's own mean brightness correlates -0.82.
+is +0.51 (saturated fraction); a leave-one-out fit on it scores 17.36 dB, above
+the histogram prior but far below the per-image oracle.  The reference's own mean brightness correlates -0.82.
 Raw PSNR on LOL therefore partly measures how well a method's fixed brightness
 prior matches the dataset's capture conventions.  Report evaluate.py's
 brightness-invariant PSNRgain alongside it.
@@ -192,6 +192,64 @@ def ckpt(args):
               "plain CNN block.")
 
 
+def colour(args):
+    """Where does the colour cast come from, and which fix could work?
+
+    Brightness is fixed to the oracle (T = max_c reference) so that only the
+    chromaticity source varies.  Compares the plain input chromaticity with
+    candidate corrections.  A candidate that does not beat 'raw' here cannot
+    help the trained model, because the model's output chromaticity is the
+    input's.
+    """
+    from scipy.ndimage import uniform_filter
+
+    names = sorted(os.path.basename(p)
+                   for p in glob.glob(os.path.join(args.low_dir, "*")))
+    keys = ["raw", "denoise", "floor", "floor+denoise", "grayworld"]
+    acc = {k: [] for k in keys}
+    ref_mean, dark_green = [], []
+    for n in names:
+        hp = os.path.join(args.high_dir, n)
+        if not os.path.exists(hp):
+            continue
+        lo = np.asarray(Image.open(os.path.join(args.low_dir, n))
+                        .convert("RGB"), dtype=float) / 255
+        hi = np.asarray(Image.open(hp).convert("RGB"), dtype=float) / 255
+        T = hi.max(2)[..., None]
+        ref_mean.append(hi.mean())
+
+        def out(x, T=T, hi=hi):
+            c = x / np.clip(x.max(2, keepdims=True), 1e-6, None)
+            return _psnr(np.clip(c, 0, 1) * T, hi)
+
+        def blur(x):
+            return np.stack([uniform_filter(x[..., k], 5) for k in range(3)], -1)
+
+        fl = np.percentile(lo.reshape(-1, 3), args.floor_pct, axis=0)
+        lf = np.clip(lo - fl, 0, None) + 1e-3
+        gw = lo * (lo.mean() / np.clip(lo.mean((0, 1)), 1e-6, None))
+        acc["raw"].append(out(lo))
+        acc["denoise"].append(out(blur(lo)))
+        acc["floor"].append(out(lf))
+        acc["floor+denoise"].append(out(blur(lf)))
+        acc["grayworld"].append(out(gw))
+        b = lo.mean(2)
+        m = b < np.percentile(b, 30)
+        v = lo[m].mean(0)
+        dark_green.append(v[1] / v.sum())
+
+    print(f"\n{len(ref_mean)} images; brightness fixed to the oracle, only "
+          f"chromaticity varies (floor = p{args.floor_pct} per channel)")
+    for k in keys:
+        print("  %-14s %6.2f dB" % (k, float(np.mean(acc[k]))))
+    r = np.array(ref_mean)
+    print("\nreference mean brightness: mean %.2f  min %.2f  max %.2f  "
+          "(fixed target 0.55 overshoots %d / %d images by > 0.15)"
+          % (r.mean(), r.min(), r.max(), int((0.55 - r > 0.15).sum()), len(r)))
+    print("dark-pixel green share of input: mean %.3f (neutral = 0.333)"
+          % float(np.mean(dark_green)))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -200,6 +258,11 @@ def main():
     b.add_argument("--low_dir", required=True)
     b.add_argument("--high_dir", required=True)
     b.set_defaults(fn=budget)
+    k = sub.add_parser("colour", help="colour-cast source / fix ceiling")
+    k.add_argument("--low_dir", required=True)
+    k.add_argument("--high_dir", required=True)
+    k.add_argument("--floor_pct", type=float, default=2.0)
+    k.set_defaults(fn=colour)
     c = sub.add_parser("ckpt", help="inspect a trained checkpoint")
     c.add_argument("--checkpoint", required=True)
     c.set_defaults(fn=ckpt)

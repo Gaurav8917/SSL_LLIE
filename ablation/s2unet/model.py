@@ -30,6 +30,8 @@ import torch.nn.functional as F
 from .degradation import build_training_inputs, gamma_correct, make_aux
 from .id_module import InitialDecomposition
 from .proximal import IlluminationProx, ReflectanceProx
+from .checkerboard import n2n_sample3, n2n_subsample, pad_even
+from .noise_estimator import NoiseEstimator
 
 
 def _inverse_softplus(value: float) -> float:
@@ -158,6 +160,34 @@ class S2UNet(nn.Module):
         self.num_stages = m.num_stages
         self.zero_init_last = m.zero_init_last
 
+        # GAP flags (read from cfg.degradation; absent -> baseline S2UNet).
+        # use_checkerboard : GAP-M1, three-view Neighbor2Neighbor sampling
+        #                    instead of gamma + Poisson.  (Name kept for old
+        #                    configs; it no longer does a checkerboard average.)
+        # use_noise_estimator : GAP-A2, requires use_checkerboard.
+        # n2n_reg_weight   : Neighbor2Neighbor regulariser weight (M1 only).
+        self.use_checkerboard = bool(getattr(d, "use_checkerboard", False))
+        self.use_noise_estimator = bool(getattr(d, "use_noise_estimator", False))
+        self.noise_weight = getattr(d, "noise_weight", 0.5)
+        self.n2n_reg_weight = float(getattr(d, "n2n_reg_weight", 1.0))
+        if self.use_noise_estimator and not self.use_checkerboard:
+            raise ValueError(
+                "use_noise_estimator needs use_checkerboard=True: the noise "
+                "estimator is trained on the cross-view residual, which only "
+                "exists in the three-view mode.")
+        self.gap_flags = {
+            "use_checkerboard": self.use_checkerboard,
+            "use_noise_estimator": self.use_noise_estimator,
+            "noise_weight": self.noise_weight,
+            "n2n_reg_weight": self.n2n_reg_weight,
+            "use_gamma_auxiliary": self.use_gamma_auxiliary,
+        }
+
+        # GAP-A2 sub-network (built only when enabled, so params and the
+        # original checkpoint are untouched in the baseline configuration).
+        if self.use_noise_estimator:
+            self.noise_est = NoiseEstimator(m.image_channels, m.base_channels)
+
         # One ID module, applied to both images (Alg. 1 line 3, Fig. 2
         # "Share weights").
         self.id_module = InitialDecomposition(
@@ -254,21 +284,53 @@ class S2UNet(nn.Module):
                 inject_noise: bool = True) -> Dict[str, object]:
         """Run the full pipeline.
 
-        inject_noise=True  -> training path (Alg. 1 lines 1-2): gamma auxiliary
-                              image, then Poisson noise on both images.
-        inject_noise=False -> test path: no noise; the auxiliary image is the
-                              gamma-corrected input.
+        inject_noise=True  -> training path.
+            baseline : gamma auxiliary + Poisson (paper, Alg. 1 lines 1-2).
+            GAP-M1   : three views v0, v1, v2 are sampled from the 2x2 cells of
+                       the input.  v0 and v1 are the two inputs; v2 is the
+                       TARGET (out["tgt_l"] = out["tgt_n"] = v2) and never
+                       enters any data-fidelity step, so the cross-view
+                       reconstruction losses cannot be satisfied by copying
+                       noise.  Training runs at half resolution.
+        inject_noise=False -> test path, full resolution, always safe to use
+            (also in GAP-M1 mode): both observations are the input itself.
         """
         if not inject_noise:
             i_l = low_light
-            i_n = i_l if not self.use_gamma_auxiliary \
+            i_n = i_l if (self.use_checkerboard or not self.use_gamma_auxiliary) \
                 else make_aux(i_l, self.gamma, self.aux_mode)
             return self._unfold(i_l, i_n, i_l, i_n)
 
-        i_l, i_n, i_l_n, i_n_n = build_training_inputs(
-            low_light, self.gamma, self.poisson_scale, self.clamp_noisy,
-            self.use_gamma_auxiliary, self.aux_mode)
-        return self._unfold(i_l, i_n, i_l_n, i_n_n)
+        if not self.use_checkerboard:
+            i_l, i_n, i_l_n, i_n_n = build_training_inputs(
+                low_light, self.gamma, self.poisson_scale, self.clamp_noisy,
+                self.use_gamma_auxiliary, self.aux_mode)
+            return self._unfold(i_l, i_n, i_l_n, i_n_n)
+
+        # ---- GAP-M1 training path ---------------------------------------- #
+        y = pad_even(low_light)
+        (v0, v1, v2), order = n2n_sample3(y)
+        out = self._unfold(v0, v1, v0, v1)
+        out["tgt_l"] = v2
+        out["tgt_n"] = v2
+        out["ref"] = 0.5 * (v0 + v1)             # less noisy reference of the scene
+        out["n2n_order"] = order                 # cell index used for each view
+
+        if self.use_noise_estimator:             # GAP-A2
+            out["logvar_l"] = self.noise_est(v0)
+            out["logvar_n"] = self.noise_est(v1)
+
+        if self.n2n_reg_weight > 0:
+            # Neighbor2Neighbor regulariser: the two sub-sampled views differ in
+            # signal as well as noise; correct the cross-view residual by the
+            # same difference measured on the full-resolution reconstruction.
+            with torch.no_grad():
+                full = self._unfold(y, y, y, y)
+                p_full = full["r_stages"][-1] * full["l_l_stages"][-1]
+                out["p_ref_in"] = 0.5 * (n2n_subsample(p_full, order, 0)
+                                         + n2n_subsample(p_full, order, 1))
+                out["p_ref_tgt"] = n2n_subsample(p_full, order, 2)
+        return out
 
     # ----------------------------------------------------------- inference --
     @torch.no_grad()
@@ -276,7 +338,7 @@ class S2UNet(nn.Module):
                 clamp: bool = True) -> torch.Tensor:
         """Enhanced image only; full resolution, no noise injection.
 
-        Works for any H, W.
+        Works for every mode (baseline and GAP-M1/A2) and any H, W.
         """
         out = self.forward(low_light, inject_noise=False)["enhanced"]
         return torch.clamp(out, 0.0, 1.0) if clamp else out

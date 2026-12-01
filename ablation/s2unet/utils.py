@@ -44,6 +44,10 @@ def save_checkpoint(path: str, model, optimizer=None, epoch: int = 0,
 def load_checkpoint(path: str, model, optimizer=None, map_location="cpu") -> Dict:
     payload = torch.load(path, map_location=map_location)
     state = payload.get("model", payload)
+    # The GAP-A2 noise estimator is a training-only helper; checkpoints that
+    # contain it must load into a model built without it (evaluate/inference).
+    if not hasattr(model, "noise_est"):
+        state = {k: v for k, v in state.items() if not k.startswith("noise_est.")}
     model.load_state_dict(state)
     if optimizer is not None and "optimizer" in payload:
         optimizer.load_state_dict(payload["optimizer"])

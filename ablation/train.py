@@ -62,8 +62,6 @@ def parse_args():
     # Loss-weight overrides.  Omitted -> the paper's value from config.py.
     # Passing them on the command line avoids editing config.py between runs,
     # which is easy to get wrong; whatever is used is recorded in config.json.
-    p.add_argument("--aux", default="gamma", choices=["gamma", "adagamma", "adagamma_v"],
-                   help="auxiliary image: gamma (paper), adagamma, adagamma_v")
     p.add_argument("--no_gamma", action="store_true",
                    help="NULL CONTROL: auxiliary image = I_l (no gamma), so "
                         "the two branches differ only by their Poisson draw")
@@ -79,6 +77,24 @@ def parse_args():
                    help=f"illumination smoothness weight (Eq. 16); paper {cfg.loss.lambda3}")
     p.add_argument("--theta", type=float, default=None,
                    help=f"structure-aware weight (Eq. 16); paper {cfg.loss.theta}")
+    # GAP options (this repo's additions).  All default to the paper baseline.
+    p.add_argument("--checkerboard", action="store_true",
+                   help="GAP-M1: three-view Neighbor2Neighbor sampling "
+                        "(replaces gamma + Poisson)")
+    p.add_argument("--noise_est", action="store_true",
+                   help="GAP-A2: noise estimator (needs --checkerboard)")
+    p.add_argument("--n2n_reg", type=float, default=None,
+                   help="Neighbor2Neighbor regulariser weight (default 1.0, 0 = off)")
+    p.add_argument("--noise_weight", type=float, default=None,
+                   help="weight of the inverse-variance cross-view term (default 0.5)")
+    p.add_argument("--colour_weight", type=float, default=None,
+                   help="chromaticity-preservation weight (default 0 = off)")
+    p.add_argument("--aux", default="gamma", choices=["gamma", "adagamma", "adagamma_v"],
+                   help="auxiliary image (ablation A1); ignored with --checkerboard")
+    p.add_argument("--exposure", type=float, default=None,
+                   help="L3 asymmetric exposure loss weight (ablation; off by default)")
+    p.add_argument("--exposure_target", type=float, default=0.6)
+    p.add_argument("--exposure_tau", type=float, default=0.7)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -117,9 +133,30 @@ def main():
     if args.gamma is not None:
         cfg.degradation.gamma = args.gamma
         overrides["gamma"] = args.gamma
+    if args.checkerboard:
+        cfg.degradation.use_checkerboard = True
+        overrides["use_checkerboard"] = True
+    if args.noise_est:
+        cfg.degradation.use_noise_estimator = True
+        overrides["use_noise_estimator"] = True
+    if args.n2n_reg is not None:
+        cfg.degradation.n2n_reg_weight = args.n2n_reg
+        overrides["n2n_reg_weight"] = args.n2n_reg
+    if args.noise_weight is not None:
+        cfg.degradation.noise_weight = args.noise_weight
+        overrides["noise_weight"] = args.noise_weight
+    if args.colour_weight is not None:
+        cfg.loss.colour_weight = args.colour_weight
+        overrides["colour_weight"] = args.colour_weight
     cfg.degradation.aux_mode = args.aux
     if args.aux != "gamma":
         overrides["aux_mode"] = args.aux
+    if args.exposure is not None and args.exposure > 0:
+        cfg.loss.use_asym_exposure = True
+        cfg.loss.exp_weight = args.exposure
+        cfg.loss.exp_target = args.exposure_target
+        cfg.loss.exp_tau = args.exposure_tau
+        overrides["exposure"] = args.exposure
     if args.no_gamma:
         cfg.degradation.use_gamma_auxiliary = False
         overrides["use_gamma_auxiliary"] = False
@@ -148,6 +185,7 @@ def main():
     # --------------------------------------------------------------- model --
     model = S2UNet(cfg).to(device)
     criterion = S2UNetLoss(cfg).to(device)
+    print("GAP flags         :", model.gap_flags)
 
     # Sec. IV-A1: AdamW, lr = 0.001, betas = (0.9, 0.999), fixed (no scheduler).
     optimizer = torch.optim.AdamW(

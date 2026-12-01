@@ -1,15 +1,16 @@
 # ablation: paper code + one change at a time
 
-Copy of `basepaper/` with ablation switches. All defaults equal the paper, so
-running without flags reproduces `basepaper/`. Evaluate every row the same way:
-256x256, RGB PSNR/SSIM, `last.pth`, same seed.
+Same code as `basepaper/` plus switches. With no flags it reproduces `basepaper/`
+exactly (checked: same parameters, same loss, same output for the same seed).
+Evaluate every row identically: 256x256, RGB PSNR/SSIM, `last.pth`, same seed.
 
-| Step | Flag | Change |
+| Step | Flags | Change |
 |---|---|---|
-| A0 | (none) | Paper: I_n = I_l^0.8 |
-| A1 | `--aux adagamma` | Per-image gamma, clip(0.5 + 0.4*d, 0.5, 0.9), d = (mean+median of max-RGB)/2 |
-| A1v | `--aux adagamma_v` | Same gamma, applied to max-RGB only; colour ratios unchanged |
-
-Next steps are added here as further flags (structure loss, brightness target, ...).
+| A0 | (none) | Paper: I_n = I_l^0.8, Poisson noise |
+| L3 | `--exposure 1.0` | Asymmetric exposure loss on the output (target 0.6, tau 0.7) |
+| M1 | `--checkerboard` | Three-view pixel sampling (2 input views + held-out target) replaces Poisson noise and the gamma image |
+| M1+A2 | `--checkerboard --noise_est` | Adds per-pixel noise estimator and inverse-variance weights |
+| A1 | `--aux adagamma` / `adagamma_v` | Per-image gamma instead of 0.8 (not combinable with `--checkerboard`) |
 
 Baseline to beat (seed 42): 19.466 dB / 0.8099 SSIM (RGB, epoch 120).
+The GAP code comes from branch `archive-gap-novelty`.

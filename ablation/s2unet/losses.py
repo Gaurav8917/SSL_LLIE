@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .noise_estimator import gaussian_nll, inverse_variance_weights
 
 
 # --------------------------------------------------------------------------- #
@@ -92,6 +93,31 @@ def histogram_equalize(x: torch.Tensor, bins: int = 256) -> torch.Tensor:
 
 
 # --------------------------------------------------------------------------- #
+# GAP-L3: asymmetric exposure loss
+# --------------------------------------------------------------------------- #
+def asymmetric_exposure(enhanced: torch.Tensor, target: float, tau: float,
+                        patch: int = 16) -> torch.Tensor:
+    """Asymmetric quantile (pinball) exposure loss. GAP-L3.
+
+        L = mean( tau * max(E - y, 0) + (1 - tau) * max(y - E, 0) )
+
+    with y the local patch-mean brightness and E the target. tau > 0.5 penalises
+    under-exposure more than over-exposure (or vice versa) — an asymmetry no
+    existing sRGB self-supervised LLIE loss has (Zero-DCE L_exp, S2UNet's
+    histogram target, InterLight compound loss are all symmetric). tau = 0.5
+    recovers the symmetric L1 exposure loss.
+    """
+    lum = enhanced.mean(dim=1, keepdim=True)
+    y = torch.nn.functional.avg_pool2d(lum, patch, patch, 0)
+    e = torch.as_tensor(target, device=enhanced.device, dtype=enhanced.dtype)
+    under = torch.clamp(e - y, min=0.0)
+    over = torch.clamp(y - e, min=0.0)
+    return (tau * under + (1.0 - tau) * over).mean()
+
+
+# --------------------------------------------------------------------------- #
+# Loss module
+# --------------------------------------------------------------------------- #
 class S2UNetLoss(nn.Module):
     """L_total of Eq. (11)."""
 
@@ -110,6 +136,19 @@ class S2UNetLoss(nn.Module):
         self.omega_final = c.omega_final
         self.he_bins = c.he_bins
 
+        # GAP-L3: asymmetric exposure loss (additive; original S2UNet has none).
+        self.use_exposure = getattr(c, "use_asym_exposure", False)
+        self.exp_target = getattr(c, "exp_target", 0.6)
+        self.exp_tau = getattr(c, "exp_tau", 0.7)
+        self.exp_patch = getattr(c, "exp_patch", 16)
+        self.exp_weight = getattr(c, "exp_weight", 1.0)
+        # GAP-A2 noise-weighted cross-view term weight.
+        self.noise_weight = getattr(cfg.degradation, "noise_weight", 0.5)
+        # GAP-M1 Neighbor2Neighbor regulariser weight (only active when the
+        # model emits "p_ref_in"/"p_ref_tgt", i.e. in three-view mode).
+        self.n2n_reg_weight = float(getattr(cfg.degradation, "n2n_reg_weight", 1.0))
+        # Colour-preservation weight (baseline, not novelty).
+        self.colour_weight = getattr(c, "colour_weight", 0.0)
         # Detach the structure-aware weights of L_s (theta of Eq. 16).  Without
         # it the network can lower the penalty by sharpening R.
         self.detach_smooth_weight = bool(getattr(c, "detach_smooth_weight", True))
@@ -129,7 +168,8 @@ class S2UNetLoss(nn.Module):
         l_l0, l_n0 = out["l_l0"], out["l_n0"]
         # Reconstruction targets.  Baseline: the observations themselves.
         # Three-view mode: the independent target view (never an input).
-        t_l, t_n = i_l, i_n
+        t_l = out.get("tgt_l", i_l)
+        t_n = out.get("tgt_n", i_n)
 
         # L_ir: initial reconstruction loss.
         l_ir = l1(t_l - r_l0 * l_l0) + l1(t_n - r_n0 * l_n0)
@@ -147,20 +187,30 @@ class S2UNetLoss(nn.Module):
     def uf_loss(self, out: Dict) -> Dict[str, torch.Tensor]:
         """L_uf = L_rec + L_R + L_s + mu * L_il, Eq. (13)."""
         i_l, i_n = out["i_l"], out["i_n"]
-        t_l, t_n = i_l, i_n
+        t_l = out.get("tgt_l", i_l)
+        t_n = out.get("tgt_n", i_n)
         r_stages = out["r_stages"]
         l_l_stages = out["l_l_stages"]
         l_n_stages = out["l_n_stages"]
         num_stages = len(r_stages)
 
-        # Target of the maximum-entropy term, Eq. (15).  Constant.
-        he_target = histogram_equalize(max_rgb(i_l), self.he_bins)
+        # GAP-A2 log-variance maps (None when the estimator is off).
+        logvar_l, logvar_n = out.get("logvar_l"), out.get("logvar_n")
+        use_nw = logvar_l is not None
+
+        # Target of the maximum-entropy term, Eq. (15).  Constant.  In
+        # three-view mode it is built from the mean of the two input views,
+        # which is less noisy than a single view.
+        he_src = out.get("ref", i_l)
+        he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
 
         zero = torch.zeros((), device=i_l.device, dtype=i_l.dtype)
         l_rec = zero.clone()
         l_rm = zero.clone()     # maximum-entropy part of L_R
         l_rg = zero.clone()     # gradient-regularisation part of L_R
         l_s = zero.clone()
+        l_nw = zero.clone()     # GAP-A2: inverse-variance weighted cross-view L1
+        l_nll = zero.clone()    # GAP-A2: NLL that trains the estimator only
 
         for k in range(num_stages):
             r_k = r_stages[k]
@@ -171,8 +221,21 @@ class S2UNetLoss(nn.Module):
             omega = (self.omega_final if k == num_stages - 1
                      else self.omega_intermediate)
 
-            # L_rec, Eq. (14).
+            # L_rec, Eq. (14).  Baseline: against the observations.  Three-view
+            # mode: against the independent target view (cross-view prediction).
             l_rec = l_rec + l1(t_l - r_k * l_l_k) + l1(t_n - r_k * l_n_k)
+
+            # GAP-A2.  The residual is floored by the target's noise, so the
+            # Gaussian NLL has a finite minimum at the true noise variance.
+            #   - the main network sees inverse-variance weights (detached):
+            #     noisy pixels count less, the loss scale is unchanged;
+            #   - the estimator is trained by the NLL on the detached residual.
+            if use_nw:
+                for l_k, t, lv in ((l_l_k, t_l, logvar_l), (l_n_k, t_n, logvar_n)):
+                    res = r_k * l_k - t
+                    l_nw = l_nw + torch.mean(inverse_variance_weights(lv)
+                                             * torch.abs(res))
+                    l_nll = l_nll + gaussian_nll(res.detach(), lv)
 
             # L_R, Eq. (15).
             grad_r_x, grad_r_y = spatial_gradients(r_k)
@@ -201,8 +264,19 @@ class S2UNetLoss(nn.Module):
         l_r = l_rm + l_rg
         l_uf = l_rec + l_r + l_s + self.mu * l_il
 
+        if use_nw:
+            l_uf = l_uf + self.noise_weight * l_nw + l_nll
+
+        # GAP-M1: Neighbor2Neighbor regulariser on the final reconstruction.
+        l_n2n = zero.clone()
+        if self.n2n_reg_weight > 0 and "p_ref_in" in out:
+            p = r_stages[-1] * l_l_stages[-1]
+            l_n2n = l1((p - t_l) - (out["p_ref_in"] - out["p_ref_tgt"]))
+            l_uf = l_uf + self.n2n_reg_weight * l_n2n
+
         return {"L_rec": l_rec, "L_Rm": l_rm, "L_Rg": l_rg, "L_R": l_r,
-                "L_s": l_s, "L_il": l_il, "L_uf": l_uf}
+                "L_s": l_s, "L_il": l_il, "L_nw": l_nw, "L_nll": l_nll,
+                "L_n2n": l_n2n, "L_uf": l_uf}
 
     # ------------------------------------------------------------- forward --
     def forward(self, out: Dict) -> Dict[str, torch.Tensor]:
@@ -210,6 +284,32 @@ class S2UNetLoss(nn.Module):
         uf_terms = self.uf_loss(out)
         total = id_terms["L_id"] + uf_terms["L_uf"]
         terms = {**id_terms, **uf_terms}
+
+        # GAP-L3: asymmetric exposure on the final enhanced reflectance.
+        if self.use_exposure:
+            l_exp = asymmetric_exposure(
+                out["enhanced"], self.exp_target, self.exp_tau, self.exp_patch)
+            total = total + self.exp_weight * l_exp
+            terms["L_exp"] = l_exp
+
+        # Colour preservation (baseline Retinex machinery, NOT part of the
+        # M1/L3/A2 novelty). The enhanced reflectance must keep the input's
+        # chromaticity: normalising both to unit channel-sum and matching the
+        # colour ratios anchors hue/saturation and prevents the grayscale
+        # collapse that the max-entropy term (which only sees max_c R) causes.
+        if self.colour_weight > 0:
+            enh = out["enhanced"]
+            inp = out.get("ref", out["i_l"])
+            eps = 1e-4
+            enh_chroma = enh / (enh.sum(dim=1, keepdim=True) + eps)
+            inp_chroma = inp / (inp.sum(dim=1, keepdim=True) + eps)
+            # Chromaticity of very dark pixels is dominated by noise: weight
+            # each pixel by its (detached) brightness, normalised to mean 1.
+            wgt = inp.detach().mean(dim=1, keepdim=True)
+            wgt = wgt / wgt.mean().clamp_min(1e-6)
+            l_colour = torch.mean(wgt * torch.abs(enh_chroma - inp_chroma))
+            total = total + self.colour_weight * l_colour
+            terms["L_colour"] = l_colour
 
         terms["L_total"] = total
         return terms

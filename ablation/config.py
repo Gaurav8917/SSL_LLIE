@@ -90,6 +90,7 @@ class DegradationConfig:
     gamma: float = 0.8
 
     # Ablation (NOT in the paper): 'gamma' = paper; 'adagamma'; 'adagamma_v'.
+    # Used only without --checkerboard (three-view mode has no gamma image).
     aux_mode: str = "gamma"
 
     # Poisson scaling factor s of Eq. (9).

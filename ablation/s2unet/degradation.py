@@ -25,18 +25,14 @@ def gamma_correct(image: torch.Tensor, gamma: float) -> torch.Tensor:
 def adaptive_gamma(image: torch.Tensor, ratio_preserving: bool = False) -> torch.Tensor:
     """Per-image gamma from the image's own darkness (NOT in the paper).
 
-    d     = 0.5 * (mean + median) of V = max(R,G,B)      (robust darkness)
-    gamma = clip(0.5 + 0.4 * d, 0.5, 0.9)                 (darker -> smaller gamma)
-
-    ratio_preserving=False: I ** gamma per channel (as in the paper, but a
-                            per-image gamma).
-    ratio_preserving=True : gamma applied to V only, all channels scaled by the
-                            same ratio, so colour ratios stay exactly unchanged.
+    d = 0.5*(mean+median) of V = max(R,G,B); gamma = clip(0.5 + 0.4*d, 0.5, 0.9).
+    ratio_preserving=True applies gamma to V only and rescales all channels by
+    the same ratio, so colour ratios stay unchanged.
     """
     image = torch.clamp(image, min=0.0)
-    v = image.amax(dim=1, keepdim=True)                       # (B,1,H,W)
+    v = image.amax(dim=1, keepdim=True)
     flat = v.flatten(1)
-    d = 0.5 * (flat.mean(1) + flat.median(1).values)          # (B,)
+    d = 0.5 * (flat.mean(1) + flat.median(1).values)
     g = torch.clamp(0.5 + 0.4 * d, 0.5, 0.9).view(-1, 1, 1, 1)
     if not ratio_preserving:
         return image ** g

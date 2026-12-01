@@ -36,7 +36,7 @@ from s2unet.dataset import LowLightTrainDataset, PairedTestDataset
 from s2unet.losses import S2UNetLoss
 from s2unet.model import S2UNet
 from s2unet.utils import (AverageMeter, count_parameters, psnr,
-                          save_checkpoint, set_seed, ssim)
+                          save_checkpoint, save_image, set_seed, ssim)
 
 
 def parse_args():
@@ -89,6 +89,11 @@ def parse_args():
                    help="weight of the inverse-variance cross-view term (default 0.5)")
     p.add_argument("--colour_weight", type=float, default=None,
                    help="chromaticity-preservation weight (default 0 = off)")
+    p.add_argument("--proposed", action="store_true",
+                   help="the proposed model: --checkerboard --noise_est "
+                        "--colour_weight 0.01 (explicit flags still override)")
+    p.add_argument("--sample_every", type=int, default=10,
+                   help="save enhanced eval images every N epochs (0 = off)")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -113,9 +118,34 @@ def evaluate(model, loader, device):
             "psnr_y": psnr_y.avg, "ssim_y": ssim_y.avg}
 
 
+@torch.no_grad()
+def save_samples(model, low_dir, high_dir, out_dir, epoch, device):
+    """Write the enhanced test images (native resolution) after an epoch.
+
+    samples/epoch_XXX/panel/    : input | enhanced | reference, side by side
+    samples/epoch_XXX/enhanced/ : enhanced image only
+    """
+    dataset = PairedTestDataset(low_dir, high_dir, size=None)
+    root = os.path.join(out_dir, "samples", f"epoch_{epoch:03d}")
+    model.eval()
+    for i in range(len(dataset)):
+        item = dataset[i]
+        enhanced = model.enhance(item["low"].unsqueeze(0).to(device))[0].cpu()
+        save_image(torch.cat([item["low"], enhanced, item["high"]], dim=2),
+                   os.path.join(root, "panel", item["name"]))
+        save_image(enhanced, os.path.join(root, "enhanced", item["name"]))
+    model.train()
+
+
 def main():
     args = parse_args()
     cfg = get_config()
+
+    if args.proposed:
+        args.checkerboard = True
+        args.noise_est = True
+        if args.colour_weight is None:
+            args.colour_weight = 0.01
 
     # Apply any loss-weight overrides before anything reads the config.
     overrides = {}
@@ -251,6 +281,12 @@ def main():
                                 optimizer, epoch + 1,
                                 {"best_psnr": best_psnr, "metrics": metrics})
                 line += "   <- best"
+
+        if (args.sample_every > 0 and args.eval_low_dir and args.eval_high_dir
+                and (epoch + 1) % args.sample_every == 0):
+            save_samples(model, args.eval_low_dir, args.eval_high_dir,
+                         args.out_dir, epoch + 1, device)
+            line += "  [images saved]"
 
         print(line)
         with open(log_path, "a") as fh:

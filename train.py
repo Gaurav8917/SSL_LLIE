@@ -81,12 +81,21 @@ def parse_args():
     p.add_argument("--checkerboard", action="store_true",
                    help="GAP-M1: three-view Neighbor2Neighbor sampling "
                         "(replaces gamma + Poisson)")
+    p.add_argument("--gamma_views", action="store_true",
+                   help="GAP-M1b: keep the paper's gamma brightness difference "
+                        "between the two branches while still training against "
+                        "a held-out view (needs --checkerboard)")
     p.add_argument("--noise_est", action="store_true",
                    help="GAP-A2: noise estimator (needs --checkerboard)")
     p.add_argument("--n2n_reg", type=float, default=None,
                    help="Neighbor2Neighbor regulariser weight (default 1.0, 0 = off)")
     p.add_argument("--noise_weight", type=float, default=None,
                    help="weight of the inverse-variance cross-view term (default 0.5)")
+    p.add_argument("--brightness", choices=["he", "adagamma"], default=None,
+                   help="L_R brightness target: he = paper's H(max_c I); "
+                        "adagamma = per-image gamma hitting --target_mean")
+    p.add_argument("--target_mean", type=float, default=None,
+                   help="output mean for --brightness adagamma (default 0.5)")
     p.add_argument("--colour_weight", type=float, default=None,
                    help="chromaticity-preservation weight (default 0 = off)")
     p.add_argument("--proposed", action="store_true",
@@ -150,7 +159,12 @@ def main():
 
     if args.proposed:
         args.checkerboard = True
+        args.gamma_views = True
         args.noise_est = True
+        if not args.random_crop:
+            args.random_crop = True
+        if args.brightness is None:
+            args.brightness = "adagamma"
         if args.colour_weight is None:
             args.colour_weight = 0.01
 
@@ -167,6 +181,9 @@ def main():
     if args.checkerboard:
         cfg.degradation.use_checkerboard = True
         overrides["use_checkerboard"] = True
+    if args.gamma_views:
+        cfg.degradation.use_gamma_views = True
+        overrides["use_gamma_views"] = True
     if args.noise_est:
         cfg.degradation.use_noise_estimator = True
         overrides["use_noise_estimator"] = True
@@ -176,6 +193,12 @@ def main():
     if args.noise_weight is not None:
         cfg.degradation.noise_weight = args.noise_weight
         overrides["noise_weight"] = args.noise_weight
+    if args.brightness is not None:
+        cfg.loss.brightness_target = args.brightness
+        overrides["brightness_target"] = args.brightness
+    if args.target_mean is not None:
+        cfg.loss.target_mean = args.target_mean
+        overrides["target_mean"] = args.target_mean
     if args.colour_weight is not None:
         cfg.loss.colour_weight = args.colour_weight
         overrides["colour_weight"] = args.colour_weight

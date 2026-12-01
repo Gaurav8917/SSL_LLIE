@@ -91,7 +91,8 @@ def main():
     loader = DataLoader(dataset, batch_size=1, shuffle=False, num_workers=0)
 
     meters = {k: AverageMeter() for k in
-              ("psnr_rgb", "ssim_rgb", "psnr_y", "ssim_y", "loe")}
+              ("psnr_rgb", "ssim_rgb", "psnr_y", "ssim_y", "loe",
+               "psnr_gain", "gain")}
     rows = []
 
     for batch in tqdm(loader, desc="evaluating"):
@@ -108,6 +109,19 @@ def main():
 
         if paired:
             high = batch["high"].to(device)
+            # Brightness-invariant PSNR: the best single gain per image.  On
+            # LOL the correct output brightness is not inferable from the input
+            # (the best predictor from any input statistic scores below the
+            # histogram prior), so raw PSNR partly measures how well a method's
+            # brightness prior happens to match the dataset.  psnr_gain removes
+            # that factor and reports structure/colour quality alone.
+            p = torch.clamp(enhanced[0], 0, 1)
+            g = float((p * high[0]).sum() / (p * p).sum().clamp_min(1e-8))
+            pg = psnr(torch.clamp(p * g, 0, 1), high[0])
+            meters["gain"].update(g)
+            meters["psnr_gain"].update(pg)
+            row["psnr_gain"] = pg
+            row["gain"] = g
             for key, fn, ch in (("psnr_rgb", psnr, "rgb"),
                                 ("ssim_rgb", ssim, "rgb"),
                                 ("psnr_y", psnr, "y"),
@@ -120,15 +134,18 @@ def main():
     print("\nPer-image results")
     print("-" * 78)
     if paired:
-        print(f"{'image':<22}{'PSNR(RGB)':>11}{'SSIM(RGB)':>11}"
-              f"{'PSNR(Y)':>10}{'SSIM(Y)':>10}{'LOE':>10}")
+        print(f"{'image':<16}{'PSNR(RGB)':>11}{'SSIM(RGB)':>11}"
+              f"{'PSNR(Y)':>10}{'SSIM(Y)':>10}{'PSNRgain':>10}{'gain':>7}"
+              f"{'LOE':>9}")
         for r in rows:
-            print(f"{r['name']:<22}{r['psnr_rgb']:>11.3f}{r['ssim_rgb']:>11.4f}"
-                  f"{r['psnr_y']:>10.3f}{r['ssim_y']:>10.4f}{r['loe']:>10.2f}")
+            print(f"{r['name']:<16}{r['psnr_rgb']:>11.3f}{r['ssim_rgb']:>11.4f}"
+                  f"{r['psnr_y']:>10.3f}{r['ssim_y']:>10.4f}"
+                  f"{r['psnr_gain']:>10.3f}{r['gain']:>7.2f}{r['loe']:>9.2f}")
         print("-" * 78)
-        print(f"{'AVERAGE':<22}{meters['psnr_rgb'].avg:>11.3f}"
+        print(f"{'AVERAGE':<16}{meters['psnr_rgb'].avg:>11.3f}"
               f"{meters['ssim_rgb'].avg:>11.4f}{meters['psnr_y'].avg:>10.3f}"
-              f"{meters['ssim_y'].avg:>10.4f}{meters['loe'].avg:>10.2f}")
+              f"{meters['ssim_y'].avg:>10.4f}{meters['psnr_gain'].avg:>10.3f}"
+              f"{meters['gain'].avg:>7.2f}{meters['loe'].avg:>9.2f}")
     else:
         print(f"{'image':<40}{'LOE':>12}")
         for r in rows:

@@ -91,8 +91,50 @@ def run() -> bool:
     ok &= _report("LEAK TEST: target pixels do not influence predictions",
                   same_order and leak_free and target_moved)
 
+    # 3b: leak test in the gamma-views hybrid ------------------------------- #
+    cfg = _cfg(use_checkerboard=True, use_gamma_views=True,
+               use_noise_estimator=True)
+    model = S2UNet(cfg).train()
+    torch.manual_seed(1)
+    a = model(img)
+    order = a["n2n_order"]
+    mask = torch.zeros_like(img)
+    for b in range(img.shape[0]):
+        for y in range(img.shape[2] // 2):
+            for xx in range(img.shape[3] // 2):
+                cell = int(order[b, 2, y, xx])
+                mask[b, :, 2 * y + cell // 2, 2 * xx + cell % 2] = 1.0
+    torch.manual_seed(1)
+    bb = model(img + mask * 0.5)
+    ok &= _report("LEAK TEST (gamma-views hybrid)",
+                  torch.equal(a["n2n_order"], bb["n2n_order"])
+                  and all(torch.allclose(x, y, atol=1e-6) for x, y in
+                          zip(a["r_stages"], bb["r_stages"]))
+                  and not torch.allclose(a["tgt_n"], bb["tgt_n"]))
+    ok &= _report("gamma-views branches differ in brightness",
+                  not torch.allclose(a["i_l"], a["i_n"])
+                  and not torch.allclose(a["tgt_l"], a["tgt_n"]))
+
+    # 3c: adaptive brightness target ----------------------------------------- #
+    from .losses import adaptive_gamma_target
+    z = torch.rand(3, 1, 32, 32) * torch.tensor([0.05, 0.2, 0.6]).view(3, 1, 1, 1)
+    t = adaptive_gamma_target(z, 0.5)
+    ok &= _report("adaptive gamma target hits the requested mean",
+                  bool((t.mean(dim=(1, 2, 3)) - 0.5).abs().max() < 0.02),
+                  "(means %s)" % [round(float(v), 3)
+                                  for v in t.mean(dim=(1, 2, 3))])
+
+    # 3d: noise weights are bounded ------------------------------------------ #
+    from .noise_estimator import inverse_variance_weights
+    lv = torch.randn(1, 3, 16, 16) * 4.0
+    w = inverse_variance_weights(lv, 4.0)
+    ok &= _report("inverse-variance weights clipped",
+                  bool(w.max() <= 4.01 and w.min() >= 0.249),
+                  "(min %.2f max %.2f)" % (w.min(), w.max()))
+
     # 4: test-time path ------------------------------------------------------ #
-    for flags in ({}, {"use_checkerboard": True}):
+    for flags in ({}, {"use_checkerboard": True},
+                  {"use_checkerboard": True, "use_gamma_views": True}):
         m = S2UNet(_cfg(**flags)).eval()
         z = torch.rand(1, 3, 33, 35) * 0.3
         e = m.enhance(z)
@@ -115,9 +157,12 @@ def run() -> bool:
 
     # 6: one training step --------------------------------------------------- #
     for flags in ({"use_checkerboard": True},
-                  {"use_checkerboard": True, "use_noise_estimator": True}):
+                  {"use_checkerboard": True, "use_noise_estimator": True},
+                  {"use_checkerboard": True, "use_gamma_views": True,
+                   "use_noise_estimator": True}):
         c = _cfg(**flags)
         c.loss.colour_weight = 0.01
+        c.loss.brightness_target = "adagamma"
         m = S2UNet(c).train()
         crit = S2UNetLoss(c)
         opt = torch.optim.AdamW(m.parameters(), 1e-3)

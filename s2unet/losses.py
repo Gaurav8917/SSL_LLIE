@@ -93,6 +93,43 @@ def histogram_equalize(x: torch.Tensor, bins: int = 256) -> torch.Tensor:
     return out.reshape(b, c, h, w)
 
 
+def adaptive_gamma_target(x: torch.Tensor, target_mean: float,
+                          iters: int = 24) -> torch.Tensor:
+    """Per-image brightness target: x ** g, with g chosen so that the result has
+    mean `target_mean`.  Solved by bisection; constant, so no gradient.
+
+    Why this exists.  The paper's target H(max_c I) is a histogram equalisation,
+    which maps EVERY image to a near-uniform histogram (mean ~0.51 on LOL).  The
+    references are not like that: their mean brightness runs from 0.245 to 0.628,
+    and the per-image gain needed to correct HE spans 0.59-1.18.  Measured as a
+    closed-form ceiling on LOL eval15 (tools/diagnose.py budget):
+
+        HE(max_c I)                          15.58 dB
+        this rule, target_mean = 0.5         16.72 dB
+        best per-image gamma (oracle)        19.12 dB
+        best per-image tone curve (oracle)   22.42 dB
+
+    So the brightness prior, not the denoising, is the dominant error term, and
+    a one-parameter per-image curve recovers part of it while staying strictly
+    reference-free.  The remaining gap to 19.12 dB is not reachable from the
+    input alone: the correlation between the oracle exponent and any statistic
+    of the input is at most ~0.5, while the reference's own mean brightness
+    correlates -0.82.
+    """
+    with torch.no_grad():
+        x = x.clamp(1e-6, 1.0)
+        b = x.shape[0]
+        lo = torch.full((b, 1, 1, 1), 0.02, device=x.device, dtype=x.dtype)
+        hi = torch.full((b, 1, 1, 1), 2.00, device=x.device, dtype=x.dtype)
+        for _ in range(iters):
+            mid = 0.5 * (lo + hi)
+            m = (x ** mid).mean(dim=(1, 2, 3), keepdim=True)
+            too_bright = m > target_mean           # raise gamma -> darker
+            lo = torch.where(too_bright, mid, lo)
+            hi = torch.where(too_bright, hi, mid)
+        return x ** (0.5 * (lo + hi))
+
+
 # --------------------------------------------------------------------------- #
 # GAP-L3: asymmetric exposure loss
 # --------------------------------------------------------------------------- #
@@ -136,6 +173,11 @@ class S2UNetLoss(nn.Module):
         self.omega_intermediate = c.omega_intermediate
         self.omega_final = c.omega_final
         self.he_bins = c.he_bins
+        # Brightness target of L_R (Eq. 15):
+        #   "he"       - H(max_c I), the paper's histogram equalisation
+        #   "adagamma" - per-image gamma hitting a fixed output mean
+        self.brightness_target = str(getattr(c, "brightness_target", "he"))
+        self.target_mean = float(getattr(c, "target_mean", 0.5))
 
         # GAP-L3: asymmetric exposure loss (additive; original S2UNet has none).
         self.use_exposure = getattr(c, "use_asym_exposure", False)
@@ -148,6 +190,9 @@ class S2UNetLoss(nn.Module):
         # GAP-M1 Neighbor2Neighbor regulariser weight (only active when the
         # model emits "p_ref_in"/"p_ref_tgt", i.e. in three-view mode).
         self.n2n_reg_weight = float(getattr(cfg.degradation, "n2n_reg_weight", 1.0))
+        # Upper/lower bound on the GAP-A2 inverse-variance weights.
+        self.noise_weight_clip = float(getattr(cfg.degradation,
+                                               "noise_weight_clip", 4.0))
         # Colour-preservation weight (baseline, not novelty).
         self.colour_weight = getattr(c, "colour_weight", 0.0)
         # Detach the structure-aware weights of L_s (theta of Eq. 16).  Without
@@ -203,7 +248,10 @@ class S2UNetLoss(nn.Module):
         # three-view mode it is built from the mean of the two input views,
         # which is less noisy than a single view.
         he_src = out.get("ref", i_l)
-        he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
+        if self.brightness_target == "adagamma":
+            he_target = adaptive_gamma_target(max_rgb(he_src), self.target_mean)
+        else:
+            he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
 
         zero = torch.zeros((), device=i_l.device, dtype=i_l.dtype)
         l_rec = zero.clone()
@@ -234,8 +282,8 @@ class S2UNetLoss(nn.Module):
             if use_nw:
                 for l_k, t, lv in ((l_l_k, t_l, logvar_l), (l_n_k, t_n, logvar_n)):
                     res = r_k * l_k - t
-                    l_nw = l_nw + torch.mean(inverse_variance_weights(lv)
-                                             * torch.abs(res))
+                    w = inverse_variance_weights(lv, self.noise_weight_clip)
+                    l_nw = l_nw + torch.mean(w * torch.abs(res))
                     l_nll = l_nll + gaussian_nll(res.detach(), lv)
 
             # L_R, Eq. (15).
@@ -287,6 +335,10 @@ class S2UNetLoss(nn.Module):
                 terms["LV_mean"] = lv.mean()
                 terms["LV_std"] = lv.std()
                 terms["LV_floor"] = (lv < LOGVAR_MIN + 0.5).float().mean()
+                # NW_keep = weighted residual / unweighted residual.  1.0 means
+                # the weighting is neutral; well below 1 means it is discarding
+                # the pixels the network gets wrong.
+                terms["NW_keep"] = l_nw.detach() / l_rec.detach().clamp_min(1e-8)
         return terms
 
     # ------------------------------------------------------------- forward --

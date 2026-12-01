@@ -89,6 +89,8 @@ def parse_args():
                    help="weight of the inverse-variance cross-view term (default 0.5)")
     p.add_argument("--colour_weight", type=float, default=None,
                    help="chromaticity-preservation weight (default 0 = off)")
+    p.add_argument("--gamma_views", action="store_true",
+                   help="M1b: three-view sampling plus the paper's gamma pair (needs --checkerboard)")
     p.add_argument("--aux", default="gamma", choices=["gamma", "adagamma", "adagamma_v"],
                    help="auxiliary image (ablation A1); ignored with --checkerboard")
     p.add_argument("--exposure", type=float, default=None,
@@ -189,6 +191,9 @@ def main():
     if args.colour_weight is not None:
         cfg.loss.colour_weight = args.colour_weight
         overrides["colour_weight"] = args.colour_weight
+    if args.gamma_views:
+        cfg.degradation.use_gamma_views = True
+        overrides["use_gamma_views"] = True
     cfg.degradation.aux_mode = args.aux
     if args.aux != "gamma":
         overrides["aux_mode"] = args.aux

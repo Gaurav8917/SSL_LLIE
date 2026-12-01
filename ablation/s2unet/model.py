@@ -167,6 +167,11 @@ class S2UNet(nn.Module):
         # use_noise_estimator : GAP-A2, requires use_checkerboard.
         # n2n_reg_weight   : Neighbor2Neighbor regulariser weight (M1 only).
         self.use_checkerboard = bool(getattr(d, "use_checkerboard", False))
+        # GAP-M1b: keep the paper's gamma brightness difference between the two
+        # branches while still training against a held-out view.
+        self.use_gamma_views = bool(getattr(d, "use_gamma_views", False))
+        if self.use_gamma_views and not self.use_checkerboard:
+            raise ValueError("use_gamma_views needs use_checkerboard=True.")
         self.use_noise_estimator = bool(getattr(d, "use_noise_estimator", False))
         self.noise_weight = getattr(d, "noise_weight", 0.5)
         self.n2n_reg_weight = float(getattr(d, "n2n_reg_weight", 1.0))
@@ -181,6 +186,7 @@ class S2UNet(nn.Module):
             "noise_weight": self.noise_weight,
             "n2n_reg_weight": self.n2n_reg_weight,
             "use_gamma_auxiliary": self.use_gamma_auxiliary,
+            "use_gamma_views": self.use_gamma_views,
         }
 
         # GAP-A2 sub-network (built only when enabled, so params and the
@@ -297,8 +303,11 @@ class S2UNet(nn.Module):
         """
         if not inject_noise:
             i_l = low_light
-            i_n = i_l if (self.use_checkerboard or not self.use_gamma_auxiliary) \
-                else make_aux(i_l, self.gamma, self.aux_mode)
+            if self.use_gamma_views or (not self.use_checkerboard
+                                        and self.use_gamma_auxiliary):
+                i_n = make_aux(i_l, self.gamma, self.aux_mode)
+            else:
+                i_n = i_l
             return self._unfold(i_l, i_n, i_l, i_n)
 
         if not self.use_checkerboard:
@@ -310,22 +319,33 @@ class S2UNet(nn.Module):
         # ---- GAP-M1 training path ---------------------------------------- #
         y = pad_even(low_light)
         (v0, v1, v2), order = n2n_sample3(y)
-        out = self._unfold(v0, v1, v0, v1)
-        out["tgt_l"] = v2
-        out["tgt_n"] = v2
+        if self.use_gamma_views:
+            # Branch l: observation v0, target v2.  Branch n: observation
+            # v1**g, target v2**g.  L_l / L_n = v2**(1-g) pins the scale of
+            # reflectance/illumination, the equation plain three-view drops.
+            i_l, i_n = v0, gamma_correct(v1, self.gamma)
+            t_l, t_n = v2, gamma_correct(v2, self.gamma)
+        else:
+            i_l, i_n = v0, v1
+            t_l, t_n = v2, v2
+
+        out = self._unfold(i_l, i_n, i_l, i_n)
+        out["tgt_l"] = t_l
+        out["tgt_n"] = t_n
         out["ref"] = 0.5 * (v0 + v1)             # less noisy reference of the scene
         out["n2n_order"] = order                 # cell index used for each view
 
         if self.use_noise_estimator:             # GAP-A2
-            out["logvar_l"] = self.noise_est(v0)
-            out["logvar_n"] = self.noise_est(v1)
+            out["logvar_l"] = self.noise_est(i_l)
+            out["logvar_n"] = self.noise_est(i_n)
 
         if self.n2n_reg_weight > 0:
             # Neighbor2Neighbor regulariser: the two sub-sampled views differ in
             # signal as well as noise; correct the cross-view residual by the
             # same difference measured on the full-resolution reconstruction.
             with torch.no_grad():
-                full = self._unfold(y, y, y, y)
+                y_n = gamma_correct(y, self.gamma) if self.use_gamma_views else y
+                full = self._unfold(y, y_n, y, y_n)
                 p_full = full["r_stages"][-1] * full["l_l_stages"][-1]
                 out["p_ref_in"] = 0.5 * (n2n_subsample(p_full, order, 0)
                                          + n2n_subsample(p_full, order, 1))

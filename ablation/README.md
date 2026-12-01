@@ -9,6 +9,8 @@ Evaluate every row identically: 256x256, RGB PSNR/SSIM, `last.pth`, same seed.
 | A0 | (none) | Paper: I_n = I_l^0.8, Poisson noise |
 | L3 | `--exposure 1.0` | Asymmetric exposure loss on the output (target 0.6, tau 0.7) |
 | M1 | `--checkerboard` | Three-view pixel sampling (2 input views + held-out target) replaces Poisson noise and the gamma image |
+| M1b | `--checkerboard --gamma_views` | M1 plus the paper's gamma pair: branch n sees v1^0.8 and is trained against v2^0.8. Restores the brightness anchor that plain M1 drops (plain M1 peaks at epoch 3, then decays) |
+| M1b+A2 | `--checkerboard --gamma_views --noise_est` | M1b plus the noise estimator |
 | M1+A2 | `--checkerboard --noise_est` | Adds per-pixel noise estimator and inverse-variance weights |
 | A1 | `--aux adagamma` / `adagamma_v` | Per-image gamma instead of 0.8 (not combinable with `--checkerboard`) |
 

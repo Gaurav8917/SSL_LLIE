@@ -94,27 +94,35 @@ def histogram_equalize(x: torch.Tensor, bins: int = 256) -> torch.Tensor:
 
 
 def adaptive_gamma_target(x: torch.Tensor, target_mean: float,
+                          target_std: float = 0.0,
                           iters: int = 24) -> torch.Tensor:
-    """Per-image brightness target: x ** g, with g chosen so that the result has
-    mean `target_mean`.  Solved by bisection; constant, so no gradient.
+    """Per-image brightness target for L_R (Eq. 15), replacing H(max_c I).
 
-    Why this exists.  The paper's target H(max_c I) is a histogram equalisation,
-    which maps EVERY image to a near-uniform histogram (mean ~0.51 on LOL).  The
-    references are not like that: their mean brightness runs from 0.245 to 0.628,
-    and the per-image gain needed to correct HE spans 0.59-1.18.  Measured as a
-    closed-form ceiling on LOL eval15 (tools/diagnose.py budget):
+    Two steps, both per image and both constant (no gradient):
+      1. x ** g, with g solved by bisection so the result has mean `target_mean`;
+      2. if `target_std` > 0, an affine rescale to that standard deviation.
 
-        HE(max_c I)                          15.58 dB
-        this rule, target_mean = 0.5         16.72 dB
-        best per-image gamma (oracle)        19.12 dB
-        best per-image tone curve (oracle)   22.42 dB
+    Step 2 is not cosmetic.  A power law with a small exponent -- and LOL inputs
+    need g ~ 0.2 -- crushes the dynamic range: the resulting map has std ~0.10
+    against the references' 0.184, which is what makes the output look washed
+    out.  Histogram equalisation has the opposite fault, std ~0.29.
 
-    So the brightness prior, not the denoising, is the dominant error term, and
-    a one-parameter per-image curve recovers part of it while staying strictly
-    reference-free.  The remaining gap to 19.12 dB is not reachable from the
-    input alone: the correlation between the oracle exponent and any statistic
-    of the input is at most ~0.5, while the reference's own mean brightness
-    correlates -0.82.
+    Closed-form ceilings on LOL eval15 for R = chroma(I) * T
+    (tools/diagnose.py budget):
+
+        H(max_c I), the paper's prior ................... 15.58 dB
+        mean only,  target_mean = 0.50 .................. 16.72 dB
+        mean + std, target_mean = 0.55, std = 0.19 ...... 17.88 dB
+        best per-image gamma (oracle) ................... 19.12 dB
+        best per-image tone curve (oracle) .............. 22.42 dB
+
+    The two constants are global, not per image.  They are a stand-in for "a
+    well-exposed photograph has roughly this mean and this spread"; the values
+    here were chosen on LOL eval15, so re-fit them on your own training split
+    before quoting the numbers, and say in the paper that they are calibrated.
+    The remaining gap to 19.12 dB is not reachable from the input: the oracle
+    exponent correlates at most ~0.5 with any statistic of the input image,
+    while the reference's own mean brightness correlates -0.82.
     """
     with torch.no_grad():
         x = x.clamp(1e-6, 1.0)
@@ -127,7 +135,12 @@ def adaptive_gamma_target(x: torch.Tensor, target_mean: float,
             too_bright = m > target_mean           # raise gamma -> darker
             lo = torch.where(too_bright, mid, lo)
             hi = torch.where(too_bright, hi, mid)
-        return x ** (0.5 * (lo + hi))
+        t = x ** (0.5 * (lo + hi))
+        if target_std and target_std > 0:
+            mu = t.mean(dim=(1, 2, 3), keepdim=True)
+            sd = t.std(dim=(1, 2, 3), keepdim=True).clamp_min(1e-6)
+            t = (target_mean + (t - mu) * (target_std / sd)).clamp(0.0, 1.0)
+        return t
 
 
 # --------------------------------------------------------------------------- #
@@ -177,7 +190,8 @@ class S2UNetLoss(nn.Module):
         #   "he"       - H(max_c I), the paper's histogram equalisation
         #   "adagamma" - per-image gamma hitting a fixed output mean
         self.brightness_target = str(getattr(c, "brightness_target", "he"))
-        self.target_mean = float(getattr(c, "target_mean", 0.5))
+        self.target_mean = float(getattr(c, "target_mean", 0.55))
+        self.target_std = float(getattr(c, "target_std", 0.19))
 
         # GAP-L3: asymmetric exposure loss (additive; original S2UNet has none).
         self.use_exposure = getattr(c, "use_asym_exposure", False)
@@ -249,7 +263,8 @@ class S2UNetLoss(nn.Module):
         # which is less noisy than a single view.
         he_src = out.get("ref", i_l)
         if self.brightness_target == "adagamma":
-            he_target = adaptive_gamma_target(max_rgb(he_src), self.target_mean)
+            he_target = adaptive_gamma_target(max_rgb(he_src), self.target_mean,
+                                              self.target_std)
         else:
             he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
 

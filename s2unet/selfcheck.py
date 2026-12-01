@@ -119,10 +119,16 @@ def run() -> bool:
     from .losses import adaptive_gamma_target
     z = torch.rand(3, 1, 32, 32) * torch.tensor([0.05, 0.2, 0.6]).view(3, 1, 1, 1)
     t = adaptive_gamma_target(z, 0.5)
-    ok &= _report("adaptive gamma target hits the requested mean",
+    ok &= _report("adaptive target hits the requested mean",
                   bool((t.mean(dim=(1, 2, 3)) - 0.5).abs().max() < 0.02),
                   "(means %s)" % [round(float(v), 3)
                                   for v in t.mean(dim=(1, 2, 3))])
+    t2 = adaptive_gamma_target(z, 0.55, 0.19)
+    ok &= _report("adaptive target hits the requested std",
+                  bool((t2.std(dim=(1, 2, 3)) - 0.19).abs().max() < 0.03),
+                  "(stds %s, mean-only gives %s)"
+                  % ([round(float(v), 3) for v in t2.std(dim=(1, 2, 3))],
+                     [round(float(v), 3) for v in t.std(dim=(1, 2, 3))]))
 
     # 3d: noise weights are bounded ------------------------------------------ #
     from .noise_estimator import inverse_variance_weights

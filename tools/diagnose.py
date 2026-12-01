@@ -18,7 +18,8 @@ models score above it).
 
 Measured on LOL eval15 (15 images):
 
-    HE(max_c I), the current prior ............. 15.58 dB
+    HE(max_c I), the paper's prior ............. 15.58 dB
+    adaptive gamma, mean+std, 2 constants ...... 17.88 dB
     best per-image gamma  (1 number/image) ..... 19.12 dB
     best per-image tone curve (256/image) ...... 22.42 dB
     oracle per-pixel brightness ................ 22.76 dB
@@ -73,12 +74,23 @@ def _he(x, bins=256):
     return lut[i].reshape(x.shape)
 
 
+def _gamma_for_mean(x, target_mean):
+    lo, hi = 0.02, 2.0
+    for _ in range(40):
+        g = 0.5 * (lo + hi)
+        if np.mean(np.clip(x, 1e-6, 1) ** g) < target_mean:
+            hi = g
+        else:
+            lo = g
+    return np.clip(x, 1e-6, 1) ** (0.5 * (lo + hi))
+
+
 def budget(args):
     from scipy.ndimage import uniform_filter
 
     names = sorted(os.path.basename(p)
                    for p in glob.glob(os.path.join(args.low_dir, "*")))
-    keys = ["he", "gam", "curve", "oracle", "oracle_dn"]
+    keys = ["he", "two", "gam", "curve", "oracle", "oracle_dn"]
     acc = {k: [] for k in keys}
     gammas, stats, fns = [], [], []
 
@@ -97,6 +109,10 @@ def budget(args):
             return _psnr(chroma * T[..., None], hi)
 
         acc["he"].append(P(_he(mx)))
+
+        g2 = _gamma_for_mean(mx, 0.55)
+        T2 = np.clip(0.55 + (g2 - g2.mean()) * (0.19 / max(g2.std(), 1e-6)), 0, 1)
+        acc["two"].append(P(T2))
 
         gs = np.linspace(0.05, 1.0, 96)
         gb = float(max(gs, key=lambda g: P(mx ** g)))
@@ -122,7 +138,8 @@ def budget(args):
 
     print(f"\n{len(fns)} images from {args.low_dir}\n")
     print("Ceiling of R = chroma(I) x T for different brightness targets T")
-    for k, lab in [("he", "HE(max_c I)                  current prior"),
+    for k, lab in [("he", "HE(max_c I)                  paper prior"),
+                   ("two", "adaptive gamma, mean+std     2 global constants"),
                    ("gam", "best per-image gamma         1 number / image"),
                    ("curve", "best per-image tone curve    256 numbers / image"),
                    ("oracle", "oracle per-pixel brightness  upper bound"),

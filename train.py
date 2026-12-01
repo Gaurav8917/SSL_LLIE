@@ -95,7 +95,10 @@ def parse_args():
                    help="L_R brightness target: he = paper's H(max_c I); "
                         "adagamma = per-image gamma hitting --target_mean")
     p.add_argument("--target_mean", type=float, default=None,
-                   help="output mean for --brightness adagamma (default 0.5)")
+                   help="output mean for --brightness adagamma (default 0.55)")
+    p.add_argument("--target_std", type=float, default=None,
+                   help="output std for --brightness adagamma (default 0.19; "
+                        "0 disables the contrast rescale)")
     p.add_argument("--colour_weight", type=float, default=None,
                    help="chromaticity-preservation weight (default 0 = off)")
     p.add_argument("--proposed", action="store_true",
@@ -199,6 +202,9 @@ def main():
     if args.target_mean is not None:
         cfg.loss.target_mean = args.target_mean
         overrides["target_mean"] = args.target_mean
+    if args.target_std is not None:
+        cfg.loss.target_std = args.target_std
+        overrides["target_std"] = args.target_std
     if args.colour_weight is not None:
         cfg.loss.colour_weight = args.colour_weight
         overrides["colour_weight"] = args.colour_weight

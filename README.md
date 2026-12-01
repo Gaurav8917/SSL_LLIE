@@ -1,18 +1,11 @@
-# S2UNet-LLIE
+# SSL_LLIE
 
-Self-supervised low-light image enhancement based on a replication of S2UNet
-(Liu et al., IEEE TIP 2026), with experimental additions:
+Self-supervised low-light image enhancement on top of S2UNet
+(Liu et al., "Self-Supervised Unfolding Network With Shared Reflectance Learning
+for Low-Light Image Enhancement", IEEE TIP 2026).
 
-- **GAP-M1** - leak-free three-view Neighbor2Neighbor sampling instead of gamma + Poisson
-  (`use_checkerboard`, `n2n_reg_weight`)
-- **GAP-A2** - noise estimator trained with a proper Gaussian NLL on the cross-view residual
-  (`use_noise_estimator`, `noise_weight`)
-- **GAP-L3** - asymmetric exposure loss (`use_asym_exposure`)
+- `basepaper/`  S2UNet exactly as in the paper (seed-42 result in `basepaper/seed42_run`).
+- `ablation/`   the same code with one switch per change; defaults equal the paper.
 
-This repository contains the `s2unet` package only. `config.py` and `train.py` are expected
-in the parent folder; the options above are read from `cfg.degradation` / `cfg.loss`
-with baseline defaults.
-
-Sanity checks (run from the folder containing `config.py`):
-
-    python -m s2unet.selfcheck
+Earlier work (three-view sampling, noise estimator, diagnostics, adaptive targets)
+is kept on the branch `archive-gap-novelty`.

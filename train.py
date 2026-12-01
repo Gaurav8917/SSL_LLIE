@@ -101,6 +101,12 @@ def parse_args():
                         "0 disables the contrast rescale)")
     p.add_argument("--colour_weight", type=float, default=None,
                    help="chromaticity-preservation weight (default 0 = off)")
+    p.add_argument("--cast_weight", type=float, default=None,
+                   help="gray-world colour-cast penalty on the output "
+                        "(default 0 = off; try 1.0)")
+    p.add_argument("--chroma_tv", type=float, default=None,
+                   help="dark-region chromaticity smoothness weight "
+                        "(default 0 = off; try 0.1)")
     p.add_argument("--proposed", action="store_true",
                    help="the proposed model: --checkerboard --noise_est "
                         "--colour_weight 0.01 (explicit flags still override)")
@@ -208,6 +214,12 @@ def main():
     if args.colour_weight is not None:
         cfg.loss.colour_weight = args.colour_weight
         overrides["colour_weight"] = args.colour_weight
+    if args.cast_weight is not None:
+        cfg.loss.cast_weight = args.cast_weight
+        overrides["cast_weight"] = args.cast_weight
+    if args.chroma_tv is not None:
+        cfg.loss.chroma_tv_weight = args.chroma_tv
+        overrides["chroma_tv_weight"] = args.chroma_tv
     if args.random_crop:
         overrides["random_crop"] = True
     if args.eval_native:

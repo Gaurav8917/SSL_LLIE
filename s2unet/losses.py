@@ -209,6 +209,9 @@ class S2UNetLoss(nn.Module):
                                                "noise_weight_clip", 4.0))
         # Colour-preservation weight (baseline, not novelty).
         self.colour_weight = getattr(c, "colour_weight", 0.0)
+        # Colour-cast (gray-world) and dark-region chroma smoothness weights.
+        self.cast_weight = float(getattr(c, "cast_weight", 0.0))
+        self.chroma_tv_weight = float(getattr(c, "chroma_tv_weight", 0.0))
         # Detach the structure-aware weights of L_s (theta of Eq. 16).  Without
         # it the network can lower the penalty by sharpening R.
         self.detach_smooth_weight = bool(getattr(c, "detach_smooth_weight", True))
@@ -388,6 +391,35 @@ class S2UNetLoss(nn.Module):
             l_colour = torch.mean(wgt * torch.abs(enh_chroma - inp_chroma))
             total = total + self.colour_weight * l_colour
             terms["L_colour"] = l_colour
+
+        # Colour-cast penalty (gray-world, Zero-DCE style): the image-mean of
+        # each channel should be close to the others. Needs no reference.
+        if self.cast_weight > 0:
+            m = out["enhanced"].mean(dim=(2, 3))                    # (B, 3)
+            l_cast = ((m[:, 0] - m[:, 1]) ** 2 + (m[:, 1] - m[:, 2]) ** 2
+                      + (m[:, 2] - m[:, 0]) ** 2).mean()
+            total = total + self.cast_weight * l_cast
+            terms["L_cast"] = l_cast
+
+        # Chroma smoothness in dark regions: total variation of the output's
+        # chromaticity, weighted towards dark input pixels (where chroma is
+        # mostly sensor noise) and away from luminance edges (so object
+        # colour boundaries stay sharp). Both weights are detached.
+        if self.chroma_tv_weight > 0:
+            enh = out["enhanced"]
+            inp = out.get("ref", out["i_l"]).detach()
+            chroma = enh / (enh.sum(dim=1, keepdim=True) + 1e-4)
+            b = inp.mean(dim=1, keepdim=True)
+            b_mean = b.mean(dim=(2, 3), keepdim=True).clamp_min(1e-4)
+            dark = b_mean / (b + b_mean)                            # ~1 dark, ~0.5 bright
+            lum = enh.detach().mean(dim=1, keepdim=True)
+            lgx, lgy = spatial_gradients(lum)
+            edge = torch.exp(-(lgx.abs() + lgy.abs()) / 0.05)
+            cgx, cgy = spatial_gradients(chroma)
+            tv = (cgx.abs() + cgy.abs()).mean(dim=1, keepdim=True)
+            l_ctv = torch.mean(dark * edge * tv)
+            total = total + self.chroma_tv_weight * l_ctv
+            terms["L_ctv"] = l_ctv
 
         terms["L_total"] = total
         return terms

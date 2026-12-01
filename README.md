@@ -112,3 +112,12 @@ optimistic (studio-swing luma), so neither should be quoted against the paper.
   training split before quoting numbers, and disclose them as calibrated.
 - `lambda1` defaults to the paper's 0.15; earlier experiments on this codebase found
   0.3 better. Pass `--lambda1 0.3`.
+
+## Colour-cast / chroma-noise flags (experimental, off by default)
+
+PSNR hardly sees colour casts and blotchy chroma in dark regions, but panels do.
+
+- `--cast_weight W` : gray-world penalty on the output's channel means (reference-free). Try 1.0.
+- `--chroma_tv W`   : TV on output chromaticity, weighted to dark input pixels and away from luminance edges. Try 0.1.
+
+Ablate against the same seed: `--proposed --cast_weight 1.0 --chroma_tv 0.1`. Judge by panels and RGB PSNR.

@@ -168,6 +168,8 @@ def run() -> bool:
                    "use_noise_estimator": True}):
         c = _cfg(**flags)
         c.loss.colour_weight = 0.01
+        c.loss.cast_weight = 1.0
+        c.loss.chroma_tv_weight = 0.1
         c.loss.brightness_target = "adagamma"
         m = S2UNet(c).train()
         crit = S2UNetLoss(c)
@@ -178,6 +180,7 @@ def run() -> bool:
         finite = all(torch.isfinite(v).all() for v in t.values())
         ok &= _report(f"training step finite {flags}", finite,
                       f"L_total={t['L_total'].item():.4f} "
+                      f"L_cast={t['L_cast'].item():.4f} L_ctv={t['L_ctv'].item():.4f} "
                       f"L_n2n={t['L_n2n'].item():.4f} L_nw={t['L_nw'].item():.4f}")
     print("ALL PASS" if ok else "SOME CHECKS FAILED")
     return ok

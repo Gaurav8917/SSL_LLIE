@@ -95,8 +95,49 @@ def parse_args():
                    help="L3 asymmetric exposure loss weight (ablation; off by default)")
     p.add_argument("--exposure_target", type=float, default=0.6)
     p.add_argument("--exposure_tau", type=float, default=0.7)
+    p.add_argument("--show_image", default=None,
+                   help="file name in eval_low_dir (e.g. 493.png) to display, not save")
+    p.add_argument("--show_every", type=int, default=10)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
+
+
+@torch.no_grad()
+def show_best(args, model, device, epoch):
+    """Display (not save) input | enhanced | reference for one image, using the
+    current best.pth.  Meant for notebooks; skipped silently elsewhere."""
+    import copy
+    from s2unet.dataset import load_image
+    best_path = os.path.join(args.out_dir, "best.pth")
+    if not (args.show_image and os.path.exists(best_path)):
+        return
+    try:
+        from IPython.display import display
+        from PIL import Image
+        import numpy as np
+    except ImportError:
+        return
+    low_path = os.path.join(args.eval_low_dir, args.show_image)
+    if not os.path.exists(low_path):
+        print(f"[show] {low_path} not found")
+        return
+    net = copy.deepcopy(model)
+    payload = torch.load(best_path, map_location=device)
+    net.load_state_dict(payload.get("model", payload))
+    net.eval()
+    low = load_image(low_path, args.patch_size).unsqueeze(0).to(device)
+    out = net.enhance(low).clamp(0, 1)
+    panels = [low, out]
+    if args.eval_high_dir:
+        hp = os.path.join(args.eval_high_dir, args.show_image)
+        if os.path.exists(hp):
+            panels.append(load_image(hp, args.patch_size).unsqueeze(0).to(device))
+    row = torch.cat([p[0] for p in panels], dim=2)               # (3, H, W*n)
+    arr = (row.permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
+    print(f"[show] {args.show_image}: epoch {epoch}, using best.pth "
+          f"(epoch {payload.get('epoch', '?')}, PSNR {payload.get('best_psnr', 0):.3f}); "
+          f"input | enhanced" + (" | reference" if len(panels) == 3 else ""))
+    display(Image.fromarray(arr))
 
 
 @torch.no_grad()
@@ -273,6 +314,8 @@ def main():
 
         save_checkpoint(os.path.join(args.out_dir, "last.pth"), model,
                         optimizer, epoch + 1, {"best_psnr": best_psnr})
+        if args.show_image and (epoch + 1) % args.show_every == 0:
+            show_best(args, model, device, epoch + 1)
         if (epoch + 1) % args.save_every == 0:
             save_checkpoint(
                 os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"),

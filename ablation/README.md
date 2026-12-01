@@ -14,3 +14,8 @@ Evaluate every row identically: 256x256, RGB PSNR/SSIM, `last.pth`, same seed.
 
 Baseline to beat (seed 42): 19.466 dB / 0.8099 SSIM (RGB, epoch 120).
 The GAP code comes from branch `archive-gap-novelty`.
+
+## Viewing one image during training (not saved)
+`--show_image 493.png --show_every 10` displays input | enhanced | reference using the
+current `best.pth` every 10 epochs. It only renders when train.py runs inside the notebook
+kernel (see the runpy cell in the Kaggle instructions), not through `!python`.

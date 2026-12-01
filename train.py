@@ -179,6 +179,10 @@ def main():
     if args.colour_weight is not None:
         cfg.loss.colour_weight = args.colour_weight
         overrides["colour_weight"] = args.colour_weight
+    if args.random_crop:
+        overrides["random_crop"] = True
+    if args.eval_native:
+        overrides["eval_native"] = True
     if args.no_gamma:
         cfg.degradation.use_gamma_auxiliary = False
         overrides["use_gamma_auxiliary"] = False
@@ -228,7 +232,11 @@ def main():
         print(f"Resumed from {args.resume} at epoch {start_epoch}")
 
     print(f"Device            : {device}")
-    print(f"Training images   : {len(train_set)}  (low-light only)")
+    print(f"Training images   : {len(train_set)}  (low-light only)  "
+          + ("[random native-resolution crops]" if args.random_crop
+             else "[resized to patch_size x patch_size]"))
+    print(f"Monitor eval      : "
+          + ("native resolution" if args.eval_native else f"{args.patch_size}x{args.patch_size} resized"))
     print(f"Trainable params  : {count_parameters(model):,} "
           f"({count_parameters(model) / 1e6:.4f} M)   paper Table VI: 0.1487 M")
     print(f"Unfolding stages T: {cfg.model.num_stages}")

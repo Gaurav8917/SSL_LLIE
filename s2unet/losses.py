@@ -19,7 +19,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .noise_estimator import gaussian_nll, inverse_variance_weights
+from .noise_estimator import (LOGVAR_MIN, gaussian_nll,
+                              inverse_variance_weights)
 
 
 # --------------------------------------------------------------------------- #
@@ -274,9 +275,19 @@ class S2UNetLoss(nn.Module):
             l_n2n = l1((p - t_l) - (out["p_ref_in"] - out["p_ref_tgt"]))
             l_uf = l_uf + self.n2n_reg_weight * l_n2n
 
-        return {"L_rec": l_rec, "L_Rm": l_rm, "L_Rg": l_rg, "L_R": l_r,
-                "L_s": l_s, "L_il": l_il, "L_nw": l_nw, "L_nll": l_nll,
-                "L_n2n": l_n2n, "L_uf": l_uf}
+        terms = {"L_rec": l_rec, "L_Rm": l_rm, "L_Rg": l_rg, "L_R": l_r,
+                 "L_s": l_s, "L_il": l_il, "L_nw": l_nw, "L_nll": l_nll,
+                 "L_n2n": l_n2n, "L_uf": l_uf}
+        if use_nw:
+            # Diagnostics only (no gradient): the estimator's output statistics.
+            # lv_floor = fraction of pixels at the lower bound; if it is large
+            # the estimator is saturated and the weighting is uninformative.
+            with torch.no_grad():
+                lv = logvar_l
+                terms["LV_mean"] = lv.mean()
+                terms["LV_std"] = lv.std()
+                terms["LV_floor"] = (lv < LOGVAR_MIN + 0.5).float().mean()
+        return terms
 
     # ------------------------------------------------------------- forward --
     def forward(self, out: Dict) -> Dict[str, torch.Tensor]:

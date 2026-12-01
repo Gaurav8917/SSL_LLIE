@@ -271,8 +271,13 @@ def main():
     print(f"Unfolding stages T: {cfg.model.num_stages}")
     print(f"Gamma / s         : {cfg.degradation.gamma} / "
           f"{cfg.degradation.poisson_scale:g}")
-    if model.use_checkerboard:
-        print("Auxiliary image   : none (three-view N2N sampling; gamma/Poisson unused)")
+    if model.use_checkerboard and model.use_gamma_views:
+        print(f"Auxiliary image   : I_n = v1 ** {cfg.degradation.gamma}  "
+              f"(three-view N2N, held-out target v2 ** {cfg.degradation.gamma}; "
+              f"Poisson unused)")
+    elif model.use_checkerboard:
+        print("Auxiliary image   : none (three-view N2N sampling, both branches "
+              "same brightness; gamma/Poisson unused)")
     else:
         print(f"Auxiliary image   : "
               + ("I_n = I_l ** gamma  (paper)" if cfg.degradation.use_gamma_auxiliary

@@ -11,3 +11,6 @@ Paper (LOL): 20.43 / 0.788.
 
 `best.pth` was picked on the test set (eval15), so quote the epoch-120 numbers
 when comparing. Files: `best.pth`, `config.json`, `train_log.txt`.
+
+Code that produced this run: `code/` (repo commit bb13a94, folder basepaper/).
+Run with: python train.py ... --seed 42 (no extra flags).

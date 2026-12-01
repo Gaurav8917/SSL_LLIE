@@ -21,3 +21,7 @@ The GAP code comes from branch `archive-gap-novelty`.
 `--show_image 493.png --show_every 10` displays input | enhanced | reference using the
 current `best.pth` every 10 epochs. It only renders when train.py runs inside the notebook
 kernel (see the runpy cell in the Kaggle instructions), not through `!python`.
+
+## Keeping results
+Every run folder (`ablation/<run>/`) holds `best.pth`, `last.pth`, `config.json`, `train_log.txt`,
+a README with the numbers, and `code/`, the exact code snapshot used (repo commit noted in its README).

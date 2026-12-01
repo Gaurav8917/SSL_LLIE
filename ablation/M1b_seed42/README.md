@@ -12,3 +12,6 @@ Command flags: `--checkerboard --gamma_views`. LOL our485 for training, eval15 f
 
 No PSNR gain over the baseline for this seed. Epoch-to-epoch variation is larger than the baseline's.
 Epoch time 22.6 s against 48.9 s for the baseline.
+
+Code that produced this run: `code/` (repo commit 511f3a6, folder ablation/).
+Run with: python train.py ... --seed 42 --checkerboard --gamma_views

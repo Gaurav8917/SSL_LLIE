@@ -38,12 +38,20 @@ class ReflectanceProx(nn.Module):
 
     def __init__(self, image_channels: int = 3, base_channels: int = 32,
                  reduction: int = 4, spatial_kernel: int = 7,
-                 leaky_slope: float = 0.01):
+                 leaky_slope: float = 0.01, gain_cond: bool = False,
+                 curve_iters: int = 0):
         super().__init__()
         c = base_channels
         act = lambda: nn.LeakyReLU(leaky_slope, inplace=True)
 
         self.conv1 = nn.Sequential(nn.Conv2d(image_channels, c, 3, padding=1), act())
+        # Ablation A4 (NOT IN PAPER): noise-gain conditioning.  A 3x3 conv of a one-channel
+        # gain map, added to the features after conv1.  Zero-initialised (tag is_last_conv),
+        # so the network starts identical to the paper's R-Prox.
+        self.gain_conv = None
+        if gain_cond:
+            self.gain_conv = nn.Conv2d(1, c, 3, padding=1)
+            self.gain_conv.is_last_conv = True
         self.channel_attn = ReflectanceChannelAttention(
             c, reduction=reduction, leaky_slope=leaky_slope)
 
@@ -59,12 +67,34 @@ class ReflectanceProx(nn.Module):
 
         self.out_act = nn.ReLU(inplace=True)
 
-    def forward(self, r: torch.Tensor) -> torch.Tensor:
-        x = self.channel_attn(self.conv1(r))
+        # Ablation A5 (NOT IN PAPER): pixel-wise curve estimation.  A 1x1 conv on the
+        # R-Prox features predicts one alpha map per colour channel and per iteration,
+        # alpha in (-1, 1); the Zero-DCE curve  x + alpha * x * (1 - x)  is applied
+        # `curve_iters` times.  Only the CHANGE the curve makes is added to the output, and
+        # the conv is zero-initialised, so the network starts identical to the paper's R-Prox.
+        self.curve_iters = curve_iters
+        self.curve_conv = None
+        if curve_iters > 0:
+            self.curve_conv = nn.Conv2d(c, image_channels * curve_iters, 1)
+            self.curve_conv.is_last_conv = True
+
+    def forward(self, r: torch.Tensor, gain=None) -> torch.Tensor:
+        x = self.conv1(r)
+        if self.gain_conv is not None and gain is not None:
+            x = x + self.gain_conv(gain)
+        x = self.channel_attn(x)
         x = self.spatial_attn(self.conv2(x))
         x = self.conv4(self.conv3(x))
-        x = self.conv5(x)
-        return self.out_act(x + r)
+        out = self.out_act(self.conv5(x) + r)
+        if self.curve_conv is not None:
+            alpha = torch.tanh(self.curve_conv(x))
+            a = alpha.chunk(self.curve_iters, dim=1)
+            base = torch.clamp(out, 0.0, 1.0)
+            cur = base
+            for k in range(self.curve_iters):
+                cur = cur + a[k] * cur * (1.0 - cur)
+            out = out + (cur - base)
+        return out
 
 
 class _IllumResidualBlock(nn.Module):
@@ -78,7 +108,8 @@ class _IllumResidualBlock(nn.Module):
     """
 
     def __init__(self, illum_channels: int, base_channels: int,
-                 kernel_size: int = 5, leaky_slope: float = 0.01):
+                 kernel_size: int = 5, leaky_slope: float = 0.01,
+                 global_ctx: bool = False):
         super().__init__()
         pad = kernel_size // 2
         self.conv1 = nn.Conv2d(illum_channels, base_channels, kernel_size, padding=pad)
@@ -88,8 +119,20 @@ class _IllumResidualBlock(nn.Module):
         self.conv2.is_last_conv = True
         self.act2 = nn.ReLU(inplace=True)
 
+        # Ablation A5 (NOT IN PAPER): global context.  Channel gate from the mean of the
+        # hidden features over the WHOLE image: h * (1 + tanh(fc(mean(h)))).  fc is
+        # zero-initialised, so the block starts identical to the paper's.
+        self.global_fc = None
+        if global_ctx:
+            self.global_fc = nn.Conv2d(base_channels, base_channels, 1)
+            self.global_fc.is_last_conv = True
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        out = self.conv2(self.act1(self.conv1(x)))
+        h = self.act1(self.conv1(x))
+        if self.global_fc is not None:
+            g = self.global_fc(h.mean(dim=(2, 3), keepdim=True))
+            h = h * (1.0 + torch.tanh(g))
+        out = self.conv2(h)
         return self.act2(out + x)
 
 
@@ -106,12 +149,13 @@ class IlluminationProx(nn.Module):
 
     def __init__(self, illum_channels: int = 1, base_channels: int = 32,
                  num_blocks: int = 2, kernel_size: int = 5,
-                 leaky_slope: float = 0.01):
+                 leaky_slope: float = 0.01, global_ctx: bool = False):
         super().__init__()
         self.blocks = nn.Sequential(*[
             _IllumResidualBlock(illum_channels, base_channels,
-                                kernel_size, leaky_slope)
-            for _ in range(num_blocks)
+                                kernel_size, leaky_slope,
+                                global_ctx=(global_ctx and i == 0))
+            for i in range(num_blocks)
         ])
 
     def forward(self, l: torch.Tensor) -> torch.Tensor:

@@ -31,3 +31,12 @@ a README with the numbers, and `code/`, the exact code snapshot used (repo commi
 
 `--target he` (paper, default), `--target meangamma` (V ** g, g chosen so the mean brightness is about 0.4), `--target adagamma_v` (the A1 gamma formula applied to the target only).
 The network input and the auxiliary image are unchanged; only the target of the maximum-entropy term in Eq. (15) changes.
+
+
+## A4 / A5: R-Prox and L-Prox changes
+
+- `--gain_cond` (A4): R-Prox gets the noise-gain map `0.05 / (L + 0.05)` as an extra input (zero-initialised).
+- `--curve_iters N` (A5): R-Prox also predicts per-pixel, per-channel curve parameters alpha in (-1, 1); the curve `x + alpha x (1 - x)` is applied N times and only its change is added to the R-Prox output.
+- `--global_lprox` (A5): the first residual block of each L-Prox gets a gate computed from the mean of its hidden features over the whole image.
+
+All new layers are zero-initialised, so each variant starts exactly as the paper's network (checked: same output, same parameter count with flags off; +891 / +6,336 / +7,227 parameters for curve 3 / global / both).

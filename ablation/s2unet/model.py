@@ -84,23 +84,26 @@ class UnfoldingStage(nn.Module):
                  base_channels: int, attn_reduction: int,
                  refl_spatial_kernel: int, illum_prox_kernel: int,
                  illum_prox_blocks: int, leaky_slope: float,
-                 step_size_init: float):
+                 step_size_init: float, gain_cond: bool = False,
+                 curve_iters: int = 0, global_lprox: bool = False):
         super().__init__()
+        self.gain_cond = gain_cond
 
         self.r_prox = ReflectanceProx(
             image_channels=image_channels, base_channels=base_channels,
             reduction=attn_reduction, spatial_kernel=refl_spatial_kernel,
-            leaky_slope=leaky_slope,
+            leaky_slope=leaky_slope, gain_cond=gain_cond,
+            curve_iters=curve_iters,
         )
         self.l_l_prox = IlluminationProx(
             illum_channels=illum_channels, base_channels=base_channels,
             num_blocks=illum_prox_blocks, kernel_size=illum_prox_kernel,
-            leaky_slope=leaky_slope,
+            leaky_slope=leaky_slope, global_ctx=global_lprox,
         )
         self.l_n_prox = IlluminationProx(
             illum_channels=illum_channels, base_channels=base_channels,
             num_blocks=illum_prox_blocks, kernel_size=illum_prox_kernel,
-            leaky_slope=leaky_slope,
+            leaky_slope=leaky_slope, global_ctx=global_lprox,
         )
 
         # lambda_k of Eq. (7): one learnable step size per variable per stage.
@@ -126,7 +129,13 @@ class UnfoldingStage(nn.Module):
     def forward(self, r, l_l, l_n, i_l, i_n):
         # --- shared reflectance: R-GD then R-Prox -------------------------- #
         r_half = r - self.step_r * grad_reflectance(r, l_l, l_n, i_l, i_n)
-        r_new = self.r_prox(r_half)
+        if self.gain_cond:
+            # Noise gain of R = I / L is 1 / L.  Bounded map in (0, 1]:
+            # 0.05 / (L + 0.05)  ->  0.5 at L = 0.05, 0.09 at L = 0.5.
+            gain = 0.05 / (l_l.detach() + 0.05)
+            r_new = self.r_prox(r_half, gain)
+        else:
+            r_new = self.r_prox(r_half)
 
         # --- illuminations, both based on the updated reflectance ---------- #
         l_l_half = illumination_update(l_l, r_new, i_l, self.step_l_l)
@@ -215,6 +224,9 @@ class S2UNet(nn.Module):
                 illum_prox_blocks=m.illum_prox_blocks,
                 leaky_slope=m.leaky_slope,
                 step_size_init=m.step_size_init,
+                gain_cond=bool(getattr(m, "use_gain_cond", False)),
+                curve_iters=int(getattr(m, "curve_iters", 0)),
+                global_lprox=bool(getattr(m, "use_global_lprox", False)),
             )
             for _ in range(m.num_stages)
         ])

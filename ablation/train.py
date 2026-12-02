@@ -97,6 +97,12 @@ def parse_args():
                    help="brightness target of L_R (ablation A3); he = paper")
     p.add_argument("--target_mean", type=float, default=0.4,
                    help="meangamma target brightness (A3); 0.5 = mean of a histogram-equalised image")
+    p.add_argument("--gain_cond", action="store_true",
+                   help="A4: condition R-Prox on the noise-gain map 0.05/(L+0.05) (ablation; off = paper)")
+    p.add_argument("--curve_iters", type=int, default=0,
+                   help="A5: pixel-wise curve estimation in R-Prox, number of curve iterations (0 = paper)")
+    p.add_argument("--global_lprox", action="store_true",
+                   help="A5: global-context gate in L-Prox (ablation; off = paper)")
     p.add_argument("--exposure", type=float, default=None,
                    help="L3 asymmetric exposure loss weight (ablation; off by default)")
     p.add_argument("--exposure_target", type=float, default=0.6)
@@ -201,6 +207,15 @@ def main():
     cfg.degradation.aux_mode = args.aux
     if args.aux != "gamma":
         overrides["aux_mode"] = args.aux
+    if args.gain_cond:
+        cfg.model.use_gain_cond = True
+        overrides["gain_cond"] = True
+    if args.curve_iters > 0:
+        cfg.model.curve_iters = args.curve_iters
+        overrides["curve_iters"] = args.curve_iters
+    if args.global_lprox:
+        cfg.model.use_global_lprox = True
+        overrides["global_lprox"] = True
     cfg.loss.target_mode = args.target
     cfg.loss.target_mean = args.target_mean
     if args.target == "meangamma":

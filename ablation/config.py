@@ -74,6 +74,13 @@ class ModelConfig:
     # keeps the step size positive with a softplus.
     step_size_init: float = 0.2
 
+    # Ablation A4 (NOT IN PAPER): condition R-Prox on the noise-gain map 0.05 / (L + 0.05).
+    use_gain_cond: bool = False
+    # Ablation A5 (NOT IN PAPER): pixel-wise curve estimation in R-Prox (0 = off = paper)
+    # and a global-context gate in the first residual block of each L-Prox.
+    curve_iters: int = 0
+    use_global_lprox: bool = False
+
     # Zero-initialise the final convolution of each residual branch so that
     # every proximal network starts as the identity map.
     # NOT IN PAPER, inferred from the `is_last_conv` tags in the authors'

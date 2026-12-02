@@ -5,7 +5,7 @@ Command flags: `--target meangamma --target_mean 0.5`. Paper-only code otherwise
 | Checkpoint | PSNR (RGB) | SSIM (RGB) |
 |---|---|---|
 | `last.pth` (epoch 120) | 16.307 | 0.7892 |
-| `best.pth` (epoch 94, chosen on the test set) | 16.338 | 0.7946 |
+| `best.pth` (epoch 99, chosen on the test set) | 16.639 | 0.7976 |
 | Goal 0.4 run, `last.pth` | 16.194 | 0.7883 |
 | Paper-only baseline, seed 42 `last.pth` | 19.466 | 0.8099 |
 

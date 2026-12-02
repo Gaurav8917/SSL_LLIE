@@ -55,6 +55,26 @@ def spatial_gradients(x: torch.Tensor):
     return grad_x, grad_y
 
 
+def tone_target(v: torch.Tensor, mode: str, mean_goal: float = 0.4) -> torch.Tensor:
+    """A3: per-image brightness target for L_R in place of H(.) (ablation).
+
+    v: (B,1,H,W) max-RGB of the input in [0,1].
+      adagamma_v : v ** g, g = clip(0.5 + 0.4 d, 0.5, 0.9), d = mean/median of v (same formula as A1)
+      meangamma  : v ** g with g chosen so that mean(v ** g) = mean_goal (g clipped to [0.25, 1])
+    """
+    v = torch.clamp(v, 1e-6, 1.0)
+    flat = v.flatten(1)
+    if mode == "adagamma_v":
+        d = 0.5 * (flat.mean(1) + flat.median(1).values)
+        g = torch.clamp(0.5 + 0.4 * d, 0.5, 0.9)
+    elif mode == "meangamma":
+        m = torch.clamp(flat.mean(1), 1e-4, 0.999)
+        g = torch.clamp(torch.log(torch.full_like(m, mean_goal)) / torch.log(m), 0.25, 1.0)
+    else:
+        raise ValueError(f"unknown target mode {mode}")
+    return v ** g.view(-1, 1, 1, 1)
+
+
 def histogram_equalize(x: torch.Tensor, bins: int = 256) -> torch.Tensor:
     """H(.) of Eq. (15): standard per-image histogram equalisation.
 
@@ -135,6 +155,7 @@ class S2UNetLoss(nn.Module):
         self.omega_intermediate = c.omega_intermediate
         self.omega_final = c.omega_final
         self.he_bins = c.he_bins
+        self.target_mode = getattr(c, "target_mode", "he")   # A3 (ablation); "he" = paper
 
         # GAP-L3: asymmetric exposure loss (additive; original S2UNet has none).
         self.use_exposure = getattr(c, "use_asym_exposure", False)
@@ -202,7 +223,10 @@ class S2UNetLoss(nn.Module):
         # three-view mode it is built from the mean of the two input views,
         # which is less noisy than a single view.
         he_src = out.get("ref", i_l)
-        he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
+        if self.target_mode == "he":
+            he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
+        else:
+            he_target = tone_target(max_rgb(he_src), self.target_mode)
 
         zero = torch.zeros((), device=i_l.device, dtype=i_l.dtype)
         l_rec = zero.clone()

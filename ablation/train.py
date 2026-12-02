@@ -93,6 +93,8 @@ def parse_args():
                    help="M1b: three-view sampling plus the paper's gamma pair (needs --checkerboard)")
     p.add_argument("--aux", default="gamma", choices=["gamma", "adagamma", "adagamma_v"],
                    help="auxiliary image (ablation A1); ignored with --checkerboard")
+    p.add_argument("--target", default="he", choices=["he", "adagamma_v", "meangamma"],
+                   help="brightness target of L_R (ablation A3); he = paper")
     p.add_argument("--exposure", type=float, default=None,
                    help="L3 asymmetric exposure loss weight (ablation; off by default)")
     p.add_argument("--exposure_target", type=float, default=0.6)
@@ -197,6 +199,9 @@ def main():
     cfg.degradation.aux_mode = args.aux
     if args.aux != "gamma":
         overrides["aux_mode"] = args.aux
+    cfg.loss.target_mode = args.target
+    if args.target != "he":
+        overrides["target"] = args.target
     if args.exposure is not None and args.exposure > 0:
         cfg.loss.use_asym_exposure = True
         cfg.loss.exp_weight = args.exposure

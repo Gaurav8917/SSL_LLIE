@@ -142,6 +142,8 @@ class LossConfig:
     # Bin count of the histogram equalisation H(.) in Eq. (15).
     # NOT IN PAPER.  256 is standard 8-bit histogram equalisation.
     he_bins: int = 256
+    # Ablation A3: target of the maximum-entropy term. "he" = paper (histogram equalisation).
+    target_mode: str = "he"
 
 
 @dataclass

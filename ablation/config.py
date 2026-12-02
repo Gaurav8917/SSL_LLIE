@@ -144,6 +144,8 @@ class LossConfig:
     he_bins: int = 256
     # Ablation A3: target of the maximum-entropy term. "he" = paper (histogram equalisation).
     target_mode: str = "he"
+    # A3 meangamma: mean brightness the target is steered to (0.5 = mean of a histogram-equalised image).
+    target_mean: float = 0.4
 
 
 @dataclass

@@ -95,6 +95,8 @@ def parse_args():
                    help="auxiliary image (ablation A1); ignored with --checkerboard")
     p.add_argument("--target", default="he", choices=["he", "adagamma_v", "meangamma"],
                    help="brightness target of L_R (ablation A3); he = paper")
+    p.add_argument("--target_mean", type=float, default=0.4,
+                   help="meangamma target brightness (A3); 0.5 = mean of a histogram-equalised image")
     p.add_argument("--exposure", type=float, default=None,
                    help="L3 asymmetric exposure loss weight (ablation; off by default)")
     p.add_argument("--exposure_target", type=float, default=0.6)
@@ -200,6 +202,9 @@ def main():
     if args.aux != "gamma":
         overrides["aux_mode"] = args.aux
     cfg.loss.target_mode = args.target
+    cfg.loss.target_mean = args.target_mean
+    if args.target == "meangamma":
+        overrides["target_mean"] = args.target_mean
     if args.target != "he":
         overrides["target"] = args.target
     if args.exposure is not None and args.exposure > 0:

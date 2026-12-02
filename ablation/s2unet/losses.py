@@ -156,6 +156,7 @@ class S2UNetLoss(nn.Module):
         self.omega_final = c.omega_final
         self.he_bins = c.he_bins
         self.target_mode = getattr(c, "target_mode", "he")   # A3 (ablation); "he" = paper
+        self.target_mean = getattr(c, "target_mean", 0.4)
 
         # GAP-L3: asymmetric exposure loss (additive; original S2UNet has none).
         self.use_exposure = getattr(c, "use_asym_exposure", False)
@@ -226,7 +227,7 @@ class S2UNetLoss(nn.Module):
         if self.target_mode == "he":
             he_target = histogram_equalize(max_rgb(he_src), self.he_bins)
         else:
-            he_target = tone_target(max_rgb(he_src), self.target_mode)
+            he_target = tone_target(max_rgb(he_src), self.target_mode, self.target_mean)
 
         zero = torch.zeros((), device=i_l.device, dtype=i_l.dtype)
         l_rec = zero.clone()

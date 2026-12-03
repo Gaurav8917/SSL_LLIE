@@ -39,6 +39,10 @@ def parse_args():
                    help="resize to SIZE x SIZE; 0 keeps the native resolution")
     p.add_argument("--save_components", action="store_true",
                    help="also write the illumination maps L_l and L_n")
+    # Architecture switches of the ablation (must match how the checkpoint was trained).
+    p.add_argument("--curve_iters", type=int, default=0, help="A5 checkpoint: same value as in training")
+    p.add_argument("--global_lprox", action="store_true", help="A5 checkpoint")
+    p.add_argument("--gain_cond", action="store_true", help="A4 checkpoint")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -46,6 +50,9 @@ def parse_args():
 def main():
     args = parse_args()
     cfg = get_config()
+    cfg.model.curve_iters = args.curve_iters
+    cfg.model.use_global_lprox = args.global_lprox
+    cfg.model.use_gain_cond = args.gain_cond
     set_seed(cfg.train.seed)
     device = torch.device(args.device)
     size = args.size if args.size and args.size > 0 else None

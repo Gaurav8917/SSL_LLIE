@@ -30,21 +30,28 @@ def read_rgb(path):
     return np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255.0
 
 
-def loe(original, enhanced, short_side=50, device="cpu"):
+def loe(original, enhanced, short_side=50, device="cpu", chunk=512):
     """Lightness order error of one image pair (arrays HxWx3 in [0, 1], same size)."""
     h, w = original.shape[:2]
     r = short_side / min(h, w)
-    size = (max(1, round(w * r)), max(1, round(h * r)))           # (width, height)
+    size = (max(1, round(h * r)), max(1, round(w * r)))            # (height, width)
 
     def lightness(x):
-        v = Image.fromarray((x.max(2) * 255).astype(np.uint8)).resize(size, Image.BILINEAR)
-        return torch.from_numpy(np.asarray(v, dtype=np.float32)).flatten().to(device)
+        v = torch.from_numpy(x.max(2)).to(device)[None, None]       # max-RGB, kept in float
+        v = torch.nn.functional.interpolate(v, size=size, mode="bilinear",
+                                            align_corners=False, antialias=True)
+        return v.flatten()
 
     lo, le = lightness(original), lightness(enhanced)
-    # RD(x) = sum_y XOR( L(x) >= L(y), Le(x) >= Le(y) );  LOE = mean_x RD(x)
-    order_o = lo[:, None] >= lo[None, :]
-    order_e = le[:, None] >= le[None, :]
-    return float((order_o != order_e).float().sum(1).mean())
+    n = lo.numel()
+    # RD(x) = sum_y XOR( L(x) >= L(y), Le(x) >= Le(y) );  LOE = mean_x RD(x).
+    # Done in blocks of rows so that wide images do not need an n x n matrix at once.
+    total = 0.0
+    for i in range(0, n, chunk):
+        o = lo[i:i + chunk, None] >= lo[None, :]
+        e = le[i:i + chunk, None] >= le[None, :]
+        total += float((o != e).sum())
+    return total / n
 
 
 def main():
@@ -81,8 +88,10 @@ def main():
         raise SystemExit("No matching file names between --low_dir and --enh_dir")
 
     m = np.array([r[1:] for r in rows])
-    print(f"{a.name}: {len(rows)} images")
-    print("NIQE %.3f   PI %.3f   BRISQUE %.3f   LOE %.2f   (all: lower is better)" % tuple(m.mean(0)))
+    bad = int((~np.isfinite(m)).any(1).sum())
+    m[~np.isfinite(m)] = np.nan
+    print(f"{a.name}: {len(rows)} images" + (f"  ({bad} with a non-finite score, left out of that metric's mean)" if bad else ""))
+    print("NIQE %.3f   PI %.3f   BRISQUE %.3f   LOE %.2f   (all: lower is better)" % tuple(np.nanmean(m, 0)))
     if a.csv:
         with open(a.csv, "w", newline="") as fh:
             w = csv.writer(fh)

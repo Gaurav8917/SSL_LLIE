@@ -9,7 +9,9 @@ extensions may differ):
     python tools/unpaired_metrics.py --low_dir /kaggle/input/.../lime-lowlight \
         --enh_dir /kaggle/working/lime_A5 --name A5
 
-NIQE, BRISQUE and PI come from pyiqa (PI = 0.5 * ((10 - Ma) + NIQE)).  LOE follows Wang et al.,
+Definitions follow the authors' released code (github.com/J-Liu-DL/S2UNet): NIQE, PI and BRISQUE from
+pyiqa's default metrics on the enhanced image at its own size, averaged over images; LOE with --loe official.
+NIQE, BRISQUE and PI come from pyiqa (PI = 0.5 * ((10 - Ma) + NIQE)).  With --loe wang, LOE follows Wang et al.,
 "Naturalness preserved enhancement algorithm for non-uniform illumination images", TIP 2013:
 both images are reduced to max-RGB lightness, resized so the short side is about 50 pixels,
 and LOE is the mean over pixels of the number of pixel pairs whose lightness order differs
@@ -54,16 +56,41 @@ def loe(original, enhanced, short_side=50, device="cpu", chunk=512):
     return total / n
 
 
+def loe_official(original, enhanced, n=100):
+    """LOE as computed in the authors' released eval_loe.py (J-Liu-DL/S2UNet).
+
+    max-RGB of the 8-bit images, sampled on an n x n grid of rows/columns (nearest index, no
+    resizing), then  mean over the n*n grid points of  #{ (r', c') : XOR(Lo >= Lo[r, c], Le >= Le[r, c]) }.
+    The score is therefore on a scale of up to n*n = 10000, not the ~50 x 75 scale of Wang et al.
+    """
+    def grid(x):
+        v = (x * 255).astype(np.uint8).max(2).astype(np.float32)
+        h, w = v.shape
+        rows = np.round(np.linspace(0, h - 1, n)).astype(int)
+        cols = np.round(np.linspace(0, w - 1, n)).astype(int)
+        return torch.from_numpy(v[np.ix_(rows, cols)]).flatten()
+    lo, le = grid(original), grid(enhanced)
+    total = 0.0
+    for i in range(0, lo.numel(), 1000):
+        o = lo[i:i + 1000, None] >= lo[None, :]
+        e = le[i:i + 1000, None] >= le[None, :]
+        total += float((o != e).sum())
+    return total / lo.numel()
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--low_dir", required=True, help="original low-light images (for LOE)")
     p.add_argument("--enh_dir", required=True, help="enhanced images")
     p.add_argument("--name", default="run")
     p.add_argument("--csv", default=None, help="optional per-image CSV")
-    p.add_argument("--version", default="matlab", choices=["matlab", "original"],
-                   help="NIQE / BRISQUE parameter set in pyiqa: matlab = MATLAB-compatible (default), "
-                        "original = pyiqa's own python version.  PI always uses pyiqa's PI "
-                        "(0.5 * ((10 - NRQM) + NIQE)).")
+    p.add_argument("--version", default="original", choices=["original", "matlab"],
+                   help="NIQE / BRISQUE parameter set in pyiqa.  Default original = pyiqa's default 'niqe' / "
+                        "'brisque', which is what the authors' released evaluate.py uses.  PI always uses "
+                        "pyiqa's PI (0.5 * ((10 - NRQM) + NIQE)).")
+    p.add_argument("--loe", default="official", choices=["official", "wang"],
+                   help="official = the authors' eval_loe.py (100 x 100 grid, scale up to 10000); "
+                        "wang = Wang et al. 2013 with the short side resized to 50")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = p.parse_args()
 
@@ -88,7 +115,7 @@ def main():
         t = torch.from_numpy(enh).permute(2, 0, 1).unsqueeze(0).to(a.device)
         with torch.no_grad():
             rows.append((stem, float(niqe(t)), float(pi(t)), float(brisque(t)),
-                         loe(ori, enh, device=a.device)))
+                         (loe_official(ori, enh) if a.loe == "official" else loe(ori, enh, device=a.device))))
     if not rows:
         raise SystemExit("No matching file names between --low_dir and --enh_dir")
 

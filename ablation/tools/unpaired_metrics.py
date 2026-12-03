@@ -60,12 +60,17 @@ def main():
     p.add_argument("--enh_dir", required=True, help="enhanced images")
     p.add_argument("--name", default="run")
     p.add_argument("--csv", default=None, help="optional per-image CSV")
+    p.add_argument("--version", default="matlab", choices=["matlab", "original"],
+                   help="NIQE / BRISQUE parameter set in pyiqa: matlab = MATLAB-compatible (default), "
+                        "original = pyiqa's own python version.  PI always uses pyiqa's PI "
+                        "(0.5 * ((10 - NRQM) + NIQE)).")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = p.parse_args()
 
     import pyiqa
-    niqe = pyiqa.create_metric("niqe", device=a.device)
-    brisque = pyiqa.create_metric("brisque", device=a.device)
+    suffix = "_matlab" if a.version == "matlab" else ""
+    niqe = pyiqa.create_metric("niqe" + suffix, device=a.device)
+    brisque = pyiqa.create_metric("brisque" + suffix, device=a.device)
     pi = pyiqa.create_metric("pi", device=a.device)
 
     low = {os.path.splitext(f)[0]: os.path.join(a.low_dir, f)
@@ -91,6 +96,7 @@ def main():
     bad = int((~np.isfinite(m)).any(1).sum())
     m[~np.isfinite(m)] = np.nan
     print(f"{a.name}: {len(rows)} images" + (f"  ({bad} with a non-finite score, left out of that metric's mean)" if bad else ""))
+    print(f"(pyiqa, NIQE/BRISQUE version: {a.version})")
     print("NIQE %.3f   PI %.3f   BRISQUE %.3f   LOE %.2f   (all: lower is better)" % tuple(np.nanmean(m, 0)))
     if a.csv:
         with open(a.csv, "w", newline="") as fh:

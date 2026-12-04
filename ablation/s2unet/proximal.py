@@ -39,7 +39,7 @@ class ReflectanceProx(nn.Module):
     def __init__(self, image_channels: int = 3, base_channels: int = 32,
                  reduction: int = 4, spatial_kernel: int = 7,
                  leaky_slope: float = 0.01, gain_cond: bool = False,
-                 curve_iters: int = 0):
+                 curve_iters: int = 0, prior_ch: int = 0):
         super().__init__()
         c = base_channels
         act = lambda: nn.LeakyReLU(leaky_slope, inplace=True)
@@ -52,6 +52,12 @@ class ReflectanceProx(nn.Module):
         if gain_cond:
             self.gain_conv = nn.Conv2d(1, c, 3, padding=1)
             self.gain_conv.is_last_conv = True
+        # Ablation A6 (NOT IN PAPER): Multinex colour-prior maps (prior_ch channels), lifted by a
+        # 1x1 conv and added after conv1.  Zero-initialised, so the network starts identical.
+        self.prior_conv = None
+        if prior_ch > 0:
+            self.prior_conv = nn.Conv2d(prior_ch, c, 1)
+            self.prior_conv.is_last_conv = True
         self.channel_attn = ReflectanceChannelAttention(
             c, reduction=reduction, leaky_slope=leaky_slope)
 
@@ -78,10 +84,12 @@ class ReflectanceProx(nn.Module):
             self.curve_conv = nn.Conv2d(c, image_channels * curve_iters, 1)
             self.curve_conv.is_last_conv = True
 
-    def forward(self, r: torch.Tensor, gain=None) -> torch.Tensor:
+    def forward(self, r: torch.Tensor, gain=None, prior=None) -> torch.Tensor:
         x = self.conv1(r)
         if self.gain_conv is not None and gain is not None:
             x = x + self.gain_conv(gain)
+        if self.prior_conv is not None and prior is not None:
+            x = x + self.prior_conv(prior)
         x = self.channel_attn(x)
         x = self.spatial_attn(self.conv2(x))
         x = self.conv4(self.conv3(x))
@@ -109,7 +117,7 @@ class _IllumResidualBlock(nn.Module):
 
     def __init__(self, illum_channels: int, base_channels: int,
                  kernel_size: int = 5, leaky_slope: float = 0.01,
-                 global_ctx: bool = False):
+                 global_ctx: bool = False, prior_ch: int = 0):
         super().__init__()
         pad = kernel_size // 2
         self.conv1 = nn.Conv2d(illum_channels, base_channels, kernel_size, padding=pad)
@@ -127,8 +135,18 @@ class _IllumResidualBlock(nn.Module):
             self.global_fc = nn.Conv2d(base_channels, base_channels, 1)
             self.global_fc.is_last_conv = True
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        h = self.act1(self.conv1(x))
+        # Ablation A6 (NOT IN PAPER): Multinex luminance-prior maps, 1x1 conv added to the
+        # first convolution's output.  Zero-initialised, so the block starts identical.
+        self.prior_conv = None
+        if prior_ch > 0:
+            self.prior_conv = nn.Conv2d(prior_ch, base_channels, 1)
+            self.prior_conv.is_last_conv = True
+
+    def forward(self, x: torch.Tensor, prior=None) -> torch.Tensor:
+        z = self.conv1(x)
+        if self.prior_conv is not None and prior is not None:
+            z = z + self.prior_conv(prior)
+        h = self.act1(z)
         if self.global_fc is not None:
             g = self.global_fc(h.mean(dim=(2, 3), keepdim=True))
             h = h * (1.0 + torch.tanh(g))
@@ -149,14 +167,18 @@ class IlluminationProx(nn.Module):
 
     def __init__(self, illum_channels: int = 1, base_channels: int = 32,
                  num_blocks: int = 2, kernel_size: int = 5,
-                 leaky_slope: float = 0.01, global_ctx: bool = False):
+                 leaky_slope: float = 0.01, global_ctx: bool = False,
+                 prior_ch: int = 0):
         super().__init__()
         self.blocks = nn.Sequential(*[
             _IllumResidualBlock(illum_channels, base_channels,
                                 kernel_size, leaky_slope,
-                                global_ctx=(global_ctx and i == 0))
+                                global_ctx=(global_ctx and i == 0),
+                                prior_ch=(prior_ch if i == 0 else 0))
             for i in range(num_blocks)
         ])
 
-    def forward(self, l: torch.Tensor) -> torch.Tensor:
-        return self.blocks(l)
+    def forward(self, l: torch.Tensor, prior=None) -> torch.Tensor:
+        for i, block in enumerate(self.blocks):
+            l = block(l, prior if i == 0 else None)
+        return l

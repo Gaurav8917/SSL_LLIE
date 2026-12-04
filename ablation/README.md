@@ -40,3 +40,19 @@ The network input and the auxiliary image are unchanged; only the target of the 
 - `--global_lprox` (A5): the first residual block of each L-Prox gets a gate computed from the mean of its hidden features over the whole image.
 
 All new layers are zero-initialised, so each variant starts exactly as the paper's network (checked: same output, same parameter count with flags off; +891 / +6,336 / +7,227 parameters for curve 3 / global / both).
+
+
+## A6: Multinex prior maps as extra inputs (`--priors`)
+
+Analytic maps from Multinex (Brateanu et al., CVPR 2026, arXiv 2604.10359), written from the paper's formulas
+(the authors' code was not read). They are plain functions of the RGB input, so no labels are needed.
+`s2unet/priors.py`:
+
+- luminance stack, 4 maps (Rec.709 luma, max-RGB, HSL lightness, sqrt(R^2+G^2+B^2)) added to the first residual block of L_l-Prox and L_n-Prox (each from its own observation);
+- colour stack, 5 maps (Cb, Cr, chromaticity r and g, saturation) added to R-Prox after conv1 (from I_l).
+
+Each stack goes through one 1x1 conv, zero-initialised, so the network starts exactly as the paper's one.
+Checked: flag off gives the same output and 148,684 parameters as before; flag on adds 1,536 parameters (150,220), gives the same output at initialisation,
+and the gradient reaches the new layers after the first optimiser step (at step 0 it is zero because the layer after each new conv is zero-initialised too).
+During training the maps are computed from the noisy ID-module inputs; at test time from the image itself.
+Use `--priors` in `inference.py` for a checkpoint trained with it. Multinex itself is supervised; whether the maps help without labels is what this run tests.

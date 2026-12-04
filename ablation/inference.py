@@ -43,6 +43,7 @@ def parse_args():
     p.add_argument("--curve_iters", type=int, default=0, help="A5 checkpoint: same value as in training")
     p.add_argument("--global_lprox", action="store_true", help="A5 checkpoint")
     p.add_argument("--gain_cond", action="store_true", help="A4 checkpoint")
+    p.add_argument("--priors", action="store_true", help="A6 checkpoint")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -53,6 +54,7 @@ def main():
     cfg.model.curve_iters = args.curve_iters
     cfg.model.use_global_lprox = args.global_lprox
     cfg.model.use_gain_cond = args.gain_cond
+    cfg.model.use_priors = args.priors
     set_seed(cfg.train.seed)
     device = torch.device(args.device)
     size = args.size if args.size and args.size > 0 else None

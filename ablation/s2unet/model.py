@@ -29,6 +29,7 @@ import torch.nn.functional as F
 
 from .degradation import build_training_inputs, gamma_correct, make_aux
 from .id_module import InitialDecomposition
+from .priors import COL_CH, LUM_CH, colour_stack, luminance_stack
 from .proximal import IlluminationProx, ReflectanceProx
 from .checkerboard import n2n_sample3, n2n_subsample, pad_even
 from .noise_estimator import NoiseEstimator
@@ -85,7 +86,8 @@ class UnfoldingStage(nn.Module):
                  refl_spatial_kernel: int, illum_prox_kernel: int,
                  illum_prox_blocks: int, leaky_slope: float,
                  step_size_init: float, gain_cond: bool = False,
-                 curve_iters: int = 0, global_lprox: bool = False):
+                 curve_iters: int = 0, global_lprox: bool = False,
+                 use_priors: bool = False):
         super().__init__()
         self.gain_cond = gain_cond
 
@@ -93,17 +95,19 @@ class UnfoldingStage(nn.Module):
             image_channels=image_channels, base_channels=base_channels,
             reduction=attn_reduction, spatial_kernel=refl_spatial_kernel,
             leaky_slope=leaky_slope, gain_cond=gain_cond,
-            curve_iters=curve_iters,
+            curve_iters=curve_iters, prior_ch=(COL_CH if use_priors else 0),
         )
         self.l_l_prox = IlluminationProx(
             illum_channels=illum_channels, base_channels=base_channels,
             num_blocks=illum_prox_blocks, kernel_size=illum_prox_kernel,
             leaky_slope=leaky_slope, global_ctx=global_lprox,
+            prior_ch=(LUM_CH if use_priors else 0),
         )
         self.l_n_prox = IlluminationProx(
             illum_channels=illum_channels, base_channels=base_channels,
             num_blocks=illum_prox_blocks, kernel_size=illum_prox_kernel,
             leaky_slope=leaky_slope, global_ctx=global_lprox,
+            prior_ch=(LUM_CH if use_priors else 0),
         )
 
         # lambda_k of Eq. (7): one learnable step size per variable per stage.
@@ -126,23 +130,23 @@ class UnfoldingStage(nn.Module):
     def step_l_n(self):
         return F.softplus(self.step_l_n_raw)
 
-    def forward(self, r, l_l, l_n, i_l, i_n):
+    def forward(self, r, l_l, l_n, i_l, i_n, pri=None):
+        # pri: None, or (colour stack of I_l, luminance stack of I_l, luminance stack of I_n)
         # --- shared reflectance: R-GD then R-Prox -------------------------- #
         r_half = r - self.step_r * grad_reflectance(r, l_l, l_n, i_l, i_n)
+        gain = None
         if self.gain_cond:
             # Noise gain of R = I / L is 1 / L.  Bounded map in (0, 1]:
             # 0.05 / (L + 0.05)  ->  0.5 at L = 0.05, 0.09 at L = 0.5.
             gain = 0.05 / (l_l.detach() + 0.05)
-            r_new = self.r_prox(r_half, gain)
-        else:
-            r_new = self.r_prox(r_half)
+        r_new = self.r_prox(r_half, gain, prior=None if pri is None else pri[0])
 
         # --- illuminations, both based on the updated reflectance ---------- #
         l_l_half = illumination_update(l_l, r_new, i_l, self.step_l_l)
         l_n_half = illumination_update(l_n, r_new, i_n, self.step_l_n)
 
-        l_l_new = self.l_l_prox(l_l_half)
-        l_n_new = self.l_n_prox(l_n_half)
+        l_l_new = self.l_l_prox(l_l_half, prior=None if pri is None else pri[1])
+        l_n_new = self.l_n_prox(l_n_half, prior=None if pri is None else pri[2])
 
         return r_new, l_l_new, l_n_new
 
@@ -211,6 +215,9 @@ class S2UNet(nn.Module):
             reduction=m.attn_reduction, leaky_slope=m.leaky_slope,
         )
 
+        # Ablation A6 (NOT IN PAPER): Multinex prior maps as extra inputs of the proximal nets.
+        self.use_priors = bool(getattr(m, "use_priors", False))
+
         # T unfolding stages, each with its own proximal networks and step
         # sizes (Fig. 2 draws Stage 1 ... Stage T with no weight sharing mark).
         self.stages = nn.ModuleList([
@@ -227,6 +234,7 @@ class S2UNet(nn.Module):
                 gain_cond=bool(getattr(m, "use_gain_cond", False)),
                 curve_iters=int(getattr(m, "curve_iters", 0)),
                 global_lprox=bool(getattr(m, "use_global_lprox", False)),
+                use_priors=self.use_priors,
             )
             for _ in range(m.num_stages)
         ])
@@ -278,8 +286,12 @@ class S2UNet(nn.Module):
         r_stages: List[torch.Tensor] = []
         l_l_stages: List[torch.Tensor] = []
         l_n_stages: List[torch.Tensor] = []
+        # A6: prior maps from the ID-module inputs (noisy in training, the image itself at test).
+        pri = None
+        if self.use_priors:
+            pri = (colour_stack(x_l), luminance_stack(x_l), luminance_stack(x_n))
         for stage in self.stages:
-            r, l_l, l_n = stage(r, l_l, l_n, i_l, i_n)
+            r, l_l, l_n = stage(r, l_l, l_n, i_l, i_n, pri)
             r_stages.append(r)
             l_l_stages.append(l_l)
             l_n_stages.append(l_n)

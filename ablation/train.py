@@ -103,6 +103,8 @@ def parse_args():
                    help="A5: pixel-wise curve estimation in R-Prox, number of curve iterations (0 = paper)")
     p.add_argument("--global_lprox", action="store_true",
                    help="A5: global-context gate in L-Prox (ablation; off = paper)")
+    p.add_argument("--priors", action="store_true",
+                   help="A6: Multinex luminance/colour prior maps as extra inputs of the proximal nets (off = paper)")
     p.add_argument("--exposure", type=float, default=None,
                    help="L3 asymmetric exposure loss weight (ablation; off by default)")
     p.add_argument("--exposure_target", type=float, default=0.6)
@@ -216,6 +218,9 @@ def main():
     if args.global_lprox:
         cfg.model.use_global_lprox = True
         overrides["global_lprox"] = True
+    if args.priors:
+        cfg.model.use_priors = True
+        overrides["priors"] = True
     cfg.loss.target_mode = args.target
     cfg.loss.target_mean = args.target_mean
     if args.target == "meangamma":

@@ -80,6 +80,8 @@ class ModelConfig:
     # and a global-context gate in the first residual block of each L-Prox.
     curve_iters: int = 0
     use_global_lprox: bool = False
+    # Ablation A6 (NOT IN PAPER): Multinex analytic prior maps as extra inputs of R-Prox / L-Prox.
+    use_priors: bool = False
 
     # Zero-initialise the final convolution of each residual branch so that
     # every proximal network starts as the identity map.

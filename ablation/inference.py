@@ -10,12 +10,42 @@ python inference.py --checkpoint runs/s2unet/best.pth ^
 import argparse
 import os
 
+import numpy as np
 import torch
+from PIL import Image, ImageOps
 
 from config import get_config
-from s2unet.dataset import IMAGE_EXTENSIONS, load_image
+from s2unet.dataset import IMAGE_EXTENSIONS
 from s2unet.model import S2UNet
 from s2unet.utils import load_checkpoint, save_image, set_seed
+
+try:  # optional AVIF support for Pillow versions that need the plugin
+    import pillow_avif  # noqa: F401
+except ImportError:
+    pass
+
+# Inference accepts more formats than training does.  WebP is read by the standard Pillow;
+# AVIF needs Pillow >= 11.3 or `pip install pillow-avif-plugin`.
+INPUT_EXTENSIONS = tuple(IMAGE_EXTENSIONS) + (".webp", ".avif")
+# These are written back as PNG (lossless; WebP/AVIF output would need more codecs).
+WRITE_AS_PNG = (".webp", ".avif")
+
+
+def load_any(path: str, size=None) -> torch.Tensor:
+    """Read an image as a float tensor (3, H, W) in [0, 1], applying the EXIF orientation."""
+    try:
+        image = Image.open(path)
+        image = ImageOps.exif_transpose(image).convert("RGB")
+    except Exception as err:
+        if path.lower().endswith(".avif"):
+            raise RuntimeError(
+                f"Cannot read {path}: this Pillow cannot open AVIF. Upgrade Pillow (>= 11.3) "
+                f"or run `pip install pillow-avif-plugin`. ({err})")
+        raise
+    if size is not None:
+        image = image.resize((size, size), Image.BICUBIC)
+    array = np.asarray(image, dtype=np.float32) / 255.0
+    return torch.from_numpy(array).permute(2, 0, 1).contiguous()
 
 
 def collect_inputs(path: str):
@@ -23,7 +53,7 @@ def collect_inputs(path: str):
         return [path]
     if os.path.isdir(path):
         names = sorted(f for f in os.listdir(path)
-                       if f.lower().endswith(IMAGE_EXTENSIONS))
+                       if f.lower().endswith(INPUT_EXTENSIONS))
         if not names:
             raise FileNotFoundError(f"No images in {path}")
         return [os.path.join(path, n) for n in names]
@@ -68,7 +98,9 @@ def main():
 
     for path in paths:
         name = os.path.basename(path)
-        image = load_image(path, size).unsqueeze(0).to(device)
+        if name.lower().endswith(WRITE_AS_PNG):
+            name = os.path.splitext(name)[0] + ".png"
+        image = load_any(path, size).unsqueeze(0).to(device)
 
         with torch.no_grad():
             out = model(image, inject_noise=False)

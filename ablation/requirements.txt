@@ -2,3 +2,4 @@ torch>=2.0
 numpy
 pillow
 tqdm
+pywavelets  # only for ablation/tools/step0_wavelet_check.py

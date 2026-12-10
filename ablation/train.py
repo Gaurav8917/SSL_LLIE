@@ -105,6 +105,10 @@ def parse_args():
                    help="A5: global-context gate in L-Prox (ablation; off = paper)")
     p.add_argument("--priors", action="store_true",
                    help="A6: Multinex luminance/colour prior maps as extra inputs of the proximal nets (off = paper)")
+    p.add_argument("--analytic_L", default="", choices=["", "maxrgb", "envelope"],
+                   help="A7: analytic initial illumination instead of the learned ID-module head "
+                        "(maxrgb, or envelope = max(db6 low-pass of max-RGB, max-RGB)); off = paper")
+    p.add_argument("--wavelet_level", type=int, default=3, help="A7 envelope: db6 decomposition level")
     p.add_argument("--exposure", type=float, default=None,
                    help="L3 asymmetric exposure loss weight (ablation; off by default)")
     p.add_argument("--exposure_target", type=float, default=0.6)
@@ -221,6 +225,12 @@ def main():
     if args.priors:
         cfg.model.use_priors = True
         overrides["priors"] = True
+    if args.analytic_L:
+        cfg.model.analytic_L = args.analytic_L
+        cfg.model.wavelet_level = args.wavelet_level
+        overrides["analytic_L"] = args.analytic_L
+        if args.analytic_L == "envelope":
+            overrides["wavelet_level"] = args.wavelet_level
     cfg.loss.target_mode = args.target
     cfg.loss.target_mean = args.target_mean
     if args.target == "meangamma":

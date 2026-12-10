@@ -82,6 +82,11 @@ class ModelConfig:
     use_global_lprox: bool = False
     # Ablation A6 (NOT IN PAPER): Multinex analytic prior maps as extra inputs of R-Prox / L-Prox.
     use_priors: bool = False
+    # Ablation A7 (NOT IN PAPER): analytic initial illumination L0 instead of the learned ID-module head.
+    # "" = off (paper), "maxrgb" = max(R,G,B), "envelope" = max(db6 low-pass of max-RGB, max-RGB).
+    analytic_L: str = ""
+    wavelet_level: int = 3
+    analytic_L_floor: float = 0.05
 
     # Zero-initialise the final convolution of each residual branch so that
     # every proximal network starts as the identity map.

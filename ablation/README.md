@@ -56,3 +56,31 @@ Checked: flag off gives the same output and 148,684 parameters as before; flag o
 and the gradient reaches the new layers after the first optimiser step (at step 0 it is zero because the layer after each new conv is zero-initialised too).
 During training the maps are computed from the noisy ID-module inputs; at test time from the image itself.
 Use `--priors` in `inference.py` for a checkpoint trained with it. Multinex itself is supervised; whether the maps help without labels is what this run tests.
+
+
+## A7: analytic initial illumination (`--analytic_L`)
+
+The ID module normally predicts L0 with a learned head. With `--analytic_L` that head is not built and
+L0 is computed from the ID-module input (no learned weights, `s2unet/analytic_illum.py`):
+
+- `--analytic_L maxrgb`: L0 = max(R, G, B).
+- `--analytic_L envelope --wavelet_level J` (default 3): L0 = max(db6 low-pass level J of max-RGB, max-RGB).
+
+L0 is clamped to >= 0.05 (`analytic_L_floor`, my choice). R0 still comes from the ID module; the unfolding stages and L-Prox are unchanged,
+so L-Prox can only correct L0.
+Why the envelope: a plain low-pass of max-RGB is below max-RGB in about 48-50 % of pixels (3 LOL-style images, measured with
+`tools/step0_wavelet_check.py`); the learned baseline L is below max-RGB in 0.1-0.5 %. The envelope removes that by construction.
+Whether it beats plain max-RGB is not known yet; that is what the two runs test.
+
+Checked on CPU: flag off gives bit-identical output and 148,684 parameters; the torch db6 low-pass matches pywt in the interior
+(max difference 8e-7 at levels 2 and 3; 0.03 at the border, replication padding instead of symmetric); flag on removes the illumination head
+(139,403 parameters, 9,281 fewer), L0 >= max-RGB, forward/backward run with finite gradients.
+Not checked: training results.
+
+Commands (same data, epochs and seed as the baseline; add whatever the other runs used):
+```
+python train.py --analytic_L maxrgb   <same args as the baseline>
+python train.py --analytic_L envelope --wavelet_level 3   <same args as the baseline>
+python inference.py --checkpoint <run>/best.pth --analytic_L envelope --wavelet_level 3 --input ... --output ...
+```
+`evaluate.py` has no ablation flags (it builds the paper network only), so use `inference.py` or the training log for A7.

@@ -29,6 +29,7 @@ import torch.nn.functional as F
 
 from .degradation import build_training_inputs, gamma_correct, make_aux
 from .id_module import InitialDecomposition
+from .analytic_illum import MODES as ANALYTIC_L_MODES, analytic_illumination
 from .priors import COL_CH, LUM_CH, colour_stack, luminance_stack
 from .proximal import IlluminationProx, ReflectanceProx
 from .checkerboard import n2n_sample3, n2n_subsample, pad_even
@@ -209,10 +210,17 @@ class S2UNet(nn.Module):
 
         # One ID module, applied to both images (Alg. 1 line 3, Fig. 2
         # "Share weights").
+        # Ablation A7 (NOT IN PAPER): analytic L0 replaces the learned illumination head.
+        self.analytic_L = str(getattr(m, "analytic_L", "") or "")
+        if self.analytic_L not in ANALYTIC_L_MODES:
+            raise ValueError(f"analytic_L must be one of {ANALYTIC_L_MODES}, got {self.analytic_L!r}")
+        self.wavelet_level = int(getattr(m, "wavelet_level", 3))
+        self.analytic_L_floor = float(getattr(m, "analytic_L_floor", 0.05))
         self.id_module = InitialDecomposition(
             image_channels=m.image_channels, base_channels=m.base_channels,
             illum_channels=m.illum_channels, spatial_kernel=m.id_spatial_kernel,
             reduction=m.attn_reduction, leaky_slope=m.leaky_slope,
+            learn_illumination=not self.analytic_L,
         )
 
         # Ablation A6 (NOT IN PAPER): Multinex prior maps as extra inputs of the proximal nets.
@@ -245,7 +253,8 @@ class S2UNet(nn.Module):
         # ReLU; a zero bias leaves ~half their units dead at init and they
         # never recover. A small positive bias keeps them alive.
         nn.init.constant_(self.id_module.reflectance_head[2].bias, 0.1)
-        nn.init.constant_(self.id_module.illumination_head[2].bias, 0.1)
+        if self.id_module.learn_illumination:
+            nn.init.constant_(self.id_module.illumination_head[2].bias, 0.1)
 
     # ---------------------------------------------------------------- init --
     def _init_weights(self, module):
@@ -281,6 +290,9 @@ class S2UNet(nn.Module):
         """
         r_l0, l_l0 = self.id_module(x_l)
         r_n0, l_n0 = self.id_module(x_n)
+        if self.analytic_L:  # A7: analytic L0 from the same inputs the ID module sees
+            l_l0 = analytic_illumination(x_l, self.analytic_L, self.wavelet_level, self.analytic_L_floor)
+            l_n0 = analytic_illumination(x_n, self.analytic_L, self.wavelet_level, self.analytic_L_floor)
 
         r, l_l, l_n = r_l0, l_l0, l_n0
         r_stages: List[torch.Tensor] = []

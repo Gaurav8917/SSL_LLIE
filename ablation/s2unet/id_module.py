@@ -33,7 +33,8 @@ from .attention import SimplifiedSpatialChannelAttention
 class InitialDecomposition(nn.Module):
     def __init__(self, image_channels: int = 3, base_channels: int = 32,
                  illum_channels: int = 1, spatial_kernel: int = 7,
-                 reduction: int = 4, leaky_slope: float = 0.01):
+                 reduction: int = 4, leaky_slope: float = 0.01,
+                 learn_illumination: bool = True):
         super().__init__()
         c = base_channels
         act = lambda: nn.LeakyReLU(leaky_slope, inplace=True)
@@ -62,10 +63,13 @@ class InitialDecomposition(nn.Module):
         )
 
         # Illumination branch: 3x3 convolution with LReLU, then 1x1 with ReLU.
-        self.illumination_head = nn.Sequential(
-            nn.Conv2d(c, c, 3, padding=1), act(),
-            nn.Conv2d(c, illum_channels, 1), nn.ReLU(inplace=True),
-        )
+        # A7 (NOT IN PAPER): learn_illumination=False builds no head; the caller supplies an analytic L0.
+        self.learn_illumination = learn_illumination
+        if learn_illumination:
+            self.illumination_head = nn.Sequential(
+                nn.Conv2d(c, c, 3, padding=1), act(),
+                nn.Conv2d(c, illum_channels, 1), nn.ReLU(inplace=True),
+            )
 
     def forward(self, image: torch.Tensor):
         """
@@ -78,4 +82,5 @@ class InitialDecomposition(nn.Module):
         feat = self.stem(image)
         feat = self.attention(feat)
         feat = self.refine(feat)
-        return self.reflectance_head(feat), self.illumination_head(feat)
+        illum = self.illumination_head(feat) if self.learn_illumination else None
+        return self.reflectance_head(feat), illum

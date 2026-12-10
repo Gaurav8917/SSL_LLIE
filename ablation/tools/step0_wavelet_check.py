@@ -1,12 +1,15 @@
 """
 Step 0 feasibility check for the wavelet ideas (no training).
 
-Test A  wavelet L : low-pass of max-RGB (db6, level J) as an analytic illumination.
-        Compared with the baseline's learned L on: correlation, clipped fraction of
-        R = I / L (any channel > 1), and the error against max-RGB at strong edges (halo proxy).
-Test B  detail-band denoising : soft-threshold the db6 detail bands of the baseline's enhanced
-        image, threshold = k * local_gain * sigma_in (sigma_in from the input's finest diagonal band).
-        Compared on: noise sigma in the darkest input regions, and texture kept in bright regions.
+Test A  wavelet L (property check, NOT a model test): db6 low-pass of max-RGB at level J.
+        Reports the fraction of pixels where L < max-RGB (there I / L would exceed 1) for the baseline's
+        learned L, the wavelet L and the envelope max(wavelet L, max-RGB) (zero by construction), and the
+        baseline's real unclamped clipping (enhanced R > 1, any channel). The baseline's R is NOT I / L
+        (R*L differs from I), so I / L is never used as the baseline's clipping.
+Test B  detail-band denoising of the baseline's UNCLAMPED enhanced image, threshold
+        = k * local_gain * sigma_in. Noise = MAD of the finest db6 diagonal band inside the darkest 10 %
+        (and brightest 40 %) input pixels; edge retention = mean Sobel magnitude at the strongest 5 %
+        input edges, after / before. Run at native resolution (long_side 0).
 
 Usage (CPU is fine):
   python tools/step0_wavelet_check.py --checkpoint ../basepaper/seed42_run/best.pth \
@@ -34,7 +37,7 @@ EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
 def load(path, long_side):
     im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     w, h = im.size
-    s = long_side / max(w, h)
+    s = long_side / max(w, h) if long_side > 0 else 1.0
     if s < 1:
         im = im.resize((round(w * s), round(h * s)), Image.BICUBIC)
     return np.asarray(im, dtype=np.float32) / 255.0  # H,W,3
@@ -93,7 +96,7 @@ def main():
     p.add_argument("--checkpoint", required=True)
     p.add_argument("--input", required=True)
     p.add_argument("--output", default="step0_out")
-    p.add_argument("--long_side", type=int, default=512)
+    p.add_argument("--long_side", type=int, default=0, help="0 = native resolution")
     p.add_argument("--k", type=float, default=1.0, help="threshold scale for Test B")
     p.add_argument("--floor", type=float, default=0.05, help="lower bound on L used for R = I / L")
     args = p.parse_args()
@@ -109,64 +112,58 @@ def main():
         os.path.join(args.input, f) for f in os.listdir(args.input) if f.lower().endswith(EXTS))
     os.makedirs(args.output, exist_ok=True)
 
-    print("\nTest A: illumination. clip = fraction of pixels where I/L has any channel > 1")
-    print("halo = mean |L - maxRGB| on the strongest 5% edges (lower = tighter)")
-    print(f"{'image':26s} {'L':10s} {'corrWithBase':>12s} {'clip':>7s} {'halo':>7s}")
+    print("\nTest A: fraction of pixels where L < max-RGB (I/L would exceed 1 there)")
+    print("      'enh>1' = baseline's real unclamped clipping (any channel of R > 1)")
+    print(f"{'image':22s} {'meanIn':>6s} {'baseL<mx':>8s} {'enh>1':>6s} {'|RL-I|':>7s} "
+          f"{'wav2<mx':>8s} {'wav3<mx':>8s} {'env<mx':>7s}")
     rows_b = []
     for path in paths:
-        name = os.path.splitext(os.path.basename(path))[0][:24]
+        name = os.path.splitext(os.path.basename(path))[0][:20]
         img = load(path, args.long_side)
         with torch.no_grad():
             out = model(torch.from_numpy(img).permute(2, 0, 1)[None], inject_noise=False)
-        enh = torch.clamp(out["enhanced"][0], 0, 1).permute(1, 2, 0).numpy()
+        enh_raw = out["enhanced"][0].permute(1, 2, 0).numpy()
         l_base = out["illum_low"][0, 0].numpy()
+        recon = float(np.abs(enh_raw * l_base[..., None] - img).mean())
         mx = img.max(axis=2)
-        edge = sobel_mag(mx)
-        strong = edge >= np.quantile(edge, 0.95)
+        w2, w3 = wavelet_lowpass(mx, 2), wavelet_lowpass(mx, 3)
+        env = np.maximum(w3, mx)
+        print(f"{name:22s} {img.mean():6.3f} {float((l_base < mx).mean()):8.3f} "
+              f"{float((enh_raw > 1).any(2).mean()):6.3f} {recon:7.3f} "
+              f"{float((w2 < mx).mean()):8.3f} {float((w3 < mx).mean()):8.3f} {float((env < mx).mean()):7.3f}")
 
-        def stats(L, tag):
-            Lc = np.maximum(L, args.floor)
-            clip = float(((img / Lc[..., None]) > 1.0).any(axis=2).mean())
-            halo = float(np.abs(L - mx)[strong].mean())
-            corr = float(np.corrcoef(L.ravel(), l_base.ravel())[0, 1])
-            print(f"{name:26s} {tag:10s} {corr:12.3f} {clip:7.3f} {halo:7.3f}")
-            return Lc
-
-        stats(l_base, "baseline")
-        stats(mx, "maxRGB")
-        Ls = {}
-        for lev in (2, 3):
-            Ls[lev] = wavelet_lowpass(mx, lev)
-            stats(Ls[lev], f"wavelet{lev}")
-
-        # save a strip: input | baseline L | wavelet L2 | wavelet L3 | R from wavelet L3
         def g3(a):
             return np.repeat(np.clip(a, 0, 1)[..., None], 3, 2)
-        r3 = np.clip(img / np.maximum(Ls[3], args.floor)[..., None], 0, 1)
-        strip = np.concatenate([img, g3(l_base), g3(Ls[2]), g3(Ls[3]), r3, enh], axis=1)
+        strip = np.concatenate([img, g3(l_base), g3(w2), g3(w3), np.clip(enh_raw, 0, 1)], axis=1)
         Image.fromarray((strip * 255).round().astype(np.uint8)).save(
             os.path.join(args.output, f"{name}_A_strip.png"))
 
-        # Test B on the baseline's enhanced output (unclamped result is not exposed; use clamped)
-        gain = np.clip(enh.mean(2) / np.maximum(img.mean(2), 1e-3), 1.0, 50.0).astype(np.float32)
-        den = np.clip(denoise_detail(enh, img, gain, args.k), 0, 1)
+        # ---- Test B on the unclamped enhanced image
         lum_in = img.mean(2)
+        gain = np.clip(enh_raw.mean(2) / np.maximum(lum_in, 1e-3), 1.0, 50.0).astype(np.float32)
+        den_raw = denoise_detail(enh_raw, img, gain, args.k)
         dark = lum_in <= np.quantile(lum_in, 0.10)
         bright = lum_in >= np.quantile(lum_in, 0.60)
-        hp_e, hp_d = highpass(enh.mean(2)), highpass(den.mean(2))
-        mse = float(((den - enh) ** 2).mean())
-        rows_b.append((name, hp_e[dark].std(), hp_d[dark].std(), hp_e[bright].std(),
-                       hp_d[bright].std(), 10 * np.log10(1 / max(mse, 1e-12))))
-        strip_b = np.concatenate([enh, den], axis=1)
-        Image.fromarray((strip_b * 255).round().astype(np.uint8)).save(
-            os.path.join(args.output, f"{name}_B_strip.png"))
+        edge_mask = sobel_mag(mx) >= np.quantile(sobel_mag(mx), 0.95)
 
-    print(f"\nTest B: soft-threshold of detail bands, k={args.k}")
-    print("dark/bright = std of the high-pass image in the darkest 10% / brightest 40% input pixels")
-    print(f"{'image':26s} {'darkBefore':>10s} {'darkAfter':>10s} {'brightBefore':>12s} "
-          f"{'brightAfter':>11s} {'PSNR(b,a)':>9s}")
+        def sigma_in_mask(x, mask):
+            _, (_, _, hh) = pywt.wavedec2(x.mean(2), WAVELET, mode="symmetric", level=1)
+            m2 = mask[::2, ::2][: hh.shape[0], : hh.shape[1]]
+            hh = hh[: m2.shape[0], : m2.shape[1]]
+            return float(np.median(np.abs(hh[m2])) / 0.6745)
+
+        se, sd = sobel_mag(enh_raw.mean(2)), sobel_mag(den_raw.mean(2))
+        rows_b.append((name, sigma_in_mask(enh_raw, dark), sigma_in_mask(den_raw, dark),
+                       sigma_in_mask(enh_raw, bright), sigma_in_mask(den_raw, bright),
+                       float(sd[edge_mask].mean() / se[edge_mask].mean())))
+        Image.fromarray((np.concatenate([np.clip(enh_raw, 0, 1), np.clip(den_raw, 0, 1)], 1) * 255)
+                        .round().astype(np.uint8)).save(os.path.join(args.output, f"{name}_B_strip.png"))
+
+    print(f"\nTest B: k={args.k}. sigma = MAD of the finest db6 diagonal band of the enhanced luminance")
+    print(f"{'image':22s} {'dark before':>11s} {'dark after':>10s} {'bright before':>13s} "
+          f"{'bright after':>12s} {'edge kept':>9s}")
     for r in rows_b:
-        print(f"{r[0]:26s} {r[1]:10.4f} {r[2]:10.4f} {r[3]:12.4f} {r[4]:11.4f} {r[5]:9.2f}")
+        print(f"{r[0]:22s} {r[1]:11.4f} {r[2]:10.4f} {r[3]:13.4f} {r[4]:12.4f} {r[5]:9.3f}")
 
 
 if __name__ == "__main__":

@@ -14,13 +14,13 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from . import _ABLATION  # noqa: F401
+from . import _BASE  # noqa: F401
 from s2unet.dataset import PairedTestDataset  # noqa: E402
 from s2unet.utils import AverageMeter, count_parameters, psnr, save_checkpoint, set_seed, ssim  # noqa: E402
 
 from .config import Phase5Config
 from .data import NamedLowDataset, NamedPairDataset, make_split, save_split
-from .losses import Phase5Loss, make_views
+from .losses import Phase5Loss, make_gain_view, make_views
 from .model import Phase5Net
 
 
@@ -47,10 +47,11 @@ def parse_args():
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     d = Phase5Config()
     for name in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps", "tau_init", "clean_view_prob",
-                 "w_rec", "w_cons", "w_tv", "w_pen", "num_stages", "tv_weight", "tv_kappa"):
+                 "w_rec", "w_cons", "w_tv", "w_pen", "num_stages", "tv_weight", "tv_kappa", "w_eq", "gain_min", "gain_grid",
+                 "w_il", "lambda_entropy", "lambda_ls", "theta", "projection"):
         p.add_argument(f"--{name}", type=type(getattr(d, name)), default=getattr(d, name),
                        choices=(["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"]
-                                if name == "tv_weight" else (["interim_maxrgb", "three_filter"] if name == "init" else None)))
+                                if name == "tv_weight" else (["interim_maxrgb", "three_filter"] if name == "init" else (["hard", "straight_through"] if name == "projection" else None))))
     p.add_argument("--no_rec_all_states", action="store_true", help="reconstruction at the last stage only")
     return p.parse_args()
 
@@ -108,7 +109,8 @@ def main():
     args = parse_args()
     cfg = Phase5Config(**{k: getattr(args, k) for k in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps",
                                                          "tau_init", "clean_view_prob", "w_rec", "w_cons", "w_tv",
-                                                         "w_pen", "num_stages", "tv_weight", "tv_kappa")})
+                                                         "w_pen", "num_stages", "tv_weight", "tv_kappa", "w_eq", "gain_min", "gain_grid",
+                 "w_il", "lambda_entropy", "lambda_ls", "theta", "projection")})
     cfg.rec_all_states = not args.no_rec_all_states
     set_seed(args.seed)
     device = torch.device(args.device)
@@ -138,6 +140,7 @@ def main():
     print(f"Start             : {cfg.init}  (interim)  eps_L={cfg.eps_L} R_max={cfg.r_max} d_L={cfg.d_L} d_R={cfg.d_R}")
     print(f"Damped updates    : eps={cfg.damping_eps}, tau init {cfg.tau_init}, stages T={cfg.num_stages}")
     print(f"Loss weights      : rec={cfg.w_rec} cons={cfg.w_cons} tv={cfg.w_tv} pen={cfg.w_pen} (interim); TV weight: {cfg.tv_weight}")
+    print(f"Anchors (S2UNet)  : w_il={cfg.w_il} lambda_entropy={cfg.lambda_entropy} lambda_ls={cfg.lambda_ls} theta={cfg.theta} | projection={cfg.projection} | w_eq={cfg.w_eq}")
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase5": cfg.to_dict(), "args": vars(args)}, fh, indent=2)
 
@@ -152,7 +155,11 @@ def main():
         for batch in tqdm(loader, desc=f"epoch {epoch + 1}/{args.epochs}", leave=False):
             low = batch["low"].to(device, non_blocking=True)
             v1, v2 = make_views(low, cfg)
-            terms = criterion(model(v1), model(v2), low)
+            if cfg.w_eq > 0:
+                gain, v3 = make_gain_view(low, cfg)                  # V3 = I * G, equivariance only (v4 section 6)
+                terms = criterion(model(v1), model(v2), low, out3=model(v3), gain=gain)
+            else:
+                terms = criterion(model(v1), model(v2), low)
             optimizer.zero_grad(set_to_none=True)
             terms["L_total"].backward()
             optimizer.step()

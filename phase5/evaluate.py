@@ -11,7 +11,7 @@ import os
 import torch
 from torch.utils.data import DataLoader
 
-from . import _ABLATION  # noqa: F401
+from . import _BASE  # noqa: F401
 from s2unet.dataset import PairedTestDataset  # noqa: E402
 from s2unet.utils import AverageMeter, psnr, save_image, ssim  # noqa: E402
 

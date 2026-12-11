@@ -4,7 +4,8 @@ import torch
 from phase5.config import Phase5Config
 from phase5.init_decomp import analytic_start
 from phase5.losses import Phase5Loss, make_views, noise_weight, weighted_tv
-from phase5.model import Phase5Net
+from phase5.model import Phase5Net, project
+from phase5.losses import base_anchor_terms
 
 torch.manual_seed(0)
 CFG = Phase5Config()
@@ -132,6 +133,43 @@ def test_clip_fraction_per_bound():
     exp_l = ((l_pre < 0.05).float().mean() + (l_pre > 1.0).float().mean()).item()
     exp_r = ((r_pre < 0.0).float().mean() + (r_pre > 2.0).float().mean()).item()
     assert abs(out["clip_L_start"].item() - exp_l) < 1e-6 and abs(out["clip_R_start"].item() - exp_r) < 1e-6
+
+
+def test_projection_gradients():
+    x = torch.tensor([-1.0, 0.5, 3.0], requires_grad=True)
+    for mode, expect in (("hard", [0.0, 1.0, 0.0]), ("straight_through", [1.0, 1.0, 1.0])):
+        y = project(x, 0.0, 2.0, mode)
+        assert torch.equal(y.detach(), x.detach().clamp(0.0, 2.0)), "forward value must always be the clamp"
+        g, = torch.autograd.grad(y.sum(), x)
+        assert g.tolist() == expect, (mode, g.tolist())
+
+
+def test_projection_forward_exact_on_random():
+    x = torch.randn(100000) * 2
+    assert torch.equal(project(x, 0.0, 2.0, "straight_through"), x.clamp(0.0, 2.0))
+
+
+def test_base_anchor_terms_match_s2unet_code():
+    """The anchor terms must equal what basepaper/s2unet/losses.py computes (same helpers, same weights)."""
+    from config import get_config                       # basepaper/config.py (basepaper is first on sys.path)
+    from s2unet.losses import S2UNetLoss
+    base_cfg = get_config()
+    c = base_cfg.loss
+    assert (CFG.w_il, CFG.lambda_entropy, CFG.lambda_ls, CFG.theta, CFG.he_bins, CFG.omega_mid, CFG.omega_final) == \
+        (c.mu, c.lambda1, c.lambda3, c.theta, c.he_bins, c.omega_intermediate, c.omega_final), "weights differ from basepaper"
+    I = torch.rand(2, 3, 16, 16) ** 2
+    net = Phase5Net(CFG)
+    with torch.no_grad():
+        out = net(I + 0.01 * torch.randn_like(I))
+        he = __import__("s2unet.losses", fromlist=["x"]).histogram_equalize(I.amax(1, keepdim=True), CFG.he_bins)
+        il, ent, ls = base_anchor_terms(out, I, he, CFG)
+        stages = out["states"][1:]
+        ref = S2UNetLoss(base_cfg).uf_loss({"i_l": I, "i_n": I, "r_stages": [r for r, _ in stages],
+                                            "l_l_stages": [l for _, l in stages], "l_n_stages": [l for _, l in stages]})
+    # the base code sums the two images (here identical), so L_il and L_s are doubled; L_Rm contains lambda_1
+    assert torch.allclose(2 * il, ref["L_il"], atol=1e-6)
+    assert torch.allclose(CFG.lambda_entropy * ent, ref["L_Rm"], atol=1e-6)
+    assert torch.allclose(2 * CFG.lambda_ls * ls, ref["L_s"], atol=1e-6)
 
 
 if __name__ == "__main__":

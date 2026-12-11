@@ -13,12 +13,22 @@ tau are one learnable scalar per stage and variable (2T in all), kept in (0, 1) 
 import torch
 import torch.nn as nn
 
-from . import _ABLATION  # noqa: F401  (puts ablation/ on sys.path)
+from . import _BASE  # noqa: F401  (puts ablation/ on sys.path)
 from s2unet.attention import ReflectanceChannelAttention, ReflectanceSpatialAttention  # noqa: E402
 from s2unet.proximal import IlluminationProx, ReflectanceProx  # noqa: E402
 
 from .config import Phase5Config
 from .init_decomp import analytic_start
+
+
+def project(x: torch.Tensor, lo: float, hi: float, mode: str) -> torch.Tensor:
+    """Pi_[lo, hi]. Forward value is always the clamp. mode 'hard': plain clamp. 'straight_through': gradient 1 everywhere."""
+    c = x.clamp(lo, hi)
+    if mode == "hard":
+        return c
+    if mode == "straight_through":
+        return c.detach() + (x - x.detach())      # forward value is exactly the clamp, gradient is identity
+    raise ValueError(f"unknown projection: {mode!r}")
 
 
 class _Branch(nn.Module):
@@ -92,7 +102,7 @@ class Phase5Net(nn.Module):
         l_pre = l_init * torch.exp(cfg.d_L * torch.tanh(z_l))
         cr, cl = [self._outside(r_pre, 0.0, r_max)], [self._outside(l_pre, eps_L, 1.0)]
         clip_r_start, clip_l_start = sum(cr[0]), sum(cl[0])
-        R, L = r_pre.clamp(0.0, r_max), l_pre.clamp(eps_L, 1.0)
+        R, L = project(r_pre, 0.0, r_max, cfg.projection), project(l_pre, eps_L, 1.0, cfg.projection)
         states = [(R, L)]
         tau_r, tau_l = self.tau_r, self.tau_l
         for t in range(cfg.num_stages):
@@ -100,12 +110,12 @@ class Phase5Net(nn.Module):
             R = R + tau_r[t] * (r_star - R)
             r_pre = self.r_prox[t](R)
             cr.append(self._outside(r_pre, 0.0, r_max))
-            R = r_pre.clamp(0.0, r_max)
+            R = project(r_pre, 0.0, r_max, cfg.projection)
             l_star = ((R * view).sum(1, keepdim=True) + eps * L) / ((R * R).sum(1, keepdim=True) + eps)  # fixed R
             L = L + tau_l[t] * (l_star - L)
             l_pre = self.l_prox[t](L)
             cl.append(self._outside(l_pre, eps_L, 1.0))
-            L = l_pre.clamp(eps_L, 1.0)
+            L = project(l_pre, eps_L, 1.0, cfg.projection)
             states.append((R, L))
         cr, cl = torch.stack([torch.stack(a) for a in cr]), torch.stack([torch.stack(a) for a in cl])  # (1+T, 2)
         return {"R": R, "L": L, "states": states,

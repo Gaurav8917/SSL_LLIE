@@ -21,6 +21,9 @@ class Phase5Config:
     r_max: float = 2.0                  # [v4] "R in [0, 2]" (section 11, decision 2)
     d_L: float = 1.0                    # [interim] v4: ablation d_L in {0.5, 1, 2}; default is the middle value
     d_R: float = 1.0                    # [interim] same
+    projection: str = "straight_through"   # [interim] gradient of the projections Pi: "hard" = plain clamp (zero gradient outside the
+                                          # bounds, a saturated state can never recover); "straight_through" = clamp in the forward
+                                          # pass, identity in the backward pass. v4 does not say; the S2UNet base code has no clamp.
     # ---- damped updates (v4 section 3)
     damping_eps: float = 1e-4           # [v4] epsilon = 1e-4
     tau_init: float = 0.5               # [interim] v4: per-stage learnable scalar in (0, 1] by a sigmoid; init not given
@@ -39,6 +42,21 @@ class Phase5Config:
     w_cons: float = 1.0                 # [interim]
     w_tv: float = 0.1                   # [interim]
     w_pen: float = 0.1                  # [interim] penalty on R above 1 (v4 decision 2); its form is not given
+    # ---- anchor terms taken from the S2UNet base code (basepaper/s2unet/losses.py, Eq. 14-17), values from basepaper/config.py.
+    #      v4 does not mention them; they are what keeps the R/L brightness split fixed (without them the loss only asks R*L = I).
+    #      Set a weight to 0 to switch a term off.
+    w_il: float = 0.01                  # [base] mu, L_il Eq. 17: final L close to max-RGB of the original image
+    lambda_entropy: float = 0.15        # [base] lambda_1, Eq. 15: max channel of R close to histogram-equalised max-RGB
+    lambda_ls: float = 0.1              # [base] lambda_3, Eq. 16: edge-aware smoothness of L
+    theta: float = 0.1                  # [base] theta of Eq. 16
+    he_bins: int = 256                  # [base]
+    omega_mid: float = 0.3              # [base] omega_k for k < T
+    omega_final: float = 1.0            # [base] omega_k for k = T
+    # ---- gain view / equivariance (v4 section 6). The loss formulas are v4; G and the mask m_eq are in v3 (not available)
+    w_eq: float = 0.0                   # [interim] weight of the gain-view loss; 0 = off (default: G and m_eq are not in v4, untested)
+    gain_min: float = 0.3               # [interim] G(x) in [gain_min, 1]: darkening only (v4 decision 4)
+    gain_grid: int = 4                  # [interim] G = bilinear upsampling of a gain_grid x gain_grid random grid (smooth, spatial, 1 channel)
+    eq_min_valid: float = 0.05          # [v4] images with fewer than 5% valid pixels are skipped for this loss
     rec_all_states: bool = True         # [interim] reconstruction at the start and after every stage (as S2UNet)
 
     def to_dict(self):

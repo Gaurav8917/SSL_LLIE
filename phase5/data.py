@@ -11,7 +11,7 @@ import random
 import torch
 from torch.utils.data import Dataset
 
-from . import _ABLATION  # noqa: F401
+from . import _BASE  # noqa: F401
 from s2unet.dataset import list_images, load_image  # noqa: E402
 
 

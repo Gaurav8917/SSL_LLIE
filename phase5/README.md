@@ -1,8 +1,9 @@
 # phase5: prior-anchored decomposition (proposal v4)
 
-Decomposition-only step of the Phase 5 proposal v4 (v4 sections 1-4 and 9), built on the SSL_LLIE base code.
-The proximal networks, attention modules, Poisson re-noising, PSNR/SSIM and checkpoint helpers are imported from
-`ablation/s2unet`; nothing in `ablation/` is changed. Self-supervised: the loss uses only low-light images.
+Decomposition-only step of the Phase 5 proposal v4 (v4 sections 1-4 and 9; section 6 optional, off by default), built on the SSL_LLIE base code.
+The proximal networks, attention modules, Poisson re-noising, loss helpers (`l1`, `max_rgb`, `spatial_gradients`,
+`histogram_equalize`), PSNR/SSIM and checkpoint helpers are imported from `basepaper/s2unet` (the S2UNet replication, paper
+method only); nothing in `basepaper/` or `ablation/` is changed. Self-supervised: the loss uses only low-light images.
 
 ## What is implemented, and where
 
@@ -14,6 +15,28 @@ The proximal networks, attention modules, Poisson re-noising, PSNR/SSIM and chec
 | 3 | R and L updates are exact minimisers of the damped objectives (eps = 1e-4); one learnable tau per stage and variable (2T = 6), sigmoid | `model.Phase5Net.forward` |
 | 4 | Noise-weighted TV: w_c = sqrt(a sg(R_c) sg(L) + b) / (sg(L) + eps), per-image mean normalisation, per channel, a = 1e-3, b = (1/255)^2/12; the four ablation rows are `--tv_weight {detached_per_channel (default), uniform, one_minus_L, unit_reflectance}` | `losses.noise_weight`, `losses.weighted_tv` |
 | 9 | 50 images of our485/low held out for validation (monitoring and `best.pth`); the external test set is evaluated only after training, for `last` and for `best_on_validation`, and nothing is chosen from it | `data.make_split`, `train.py` |
+
+## Anchor terms taken from the S2UNet base code (not in v4)
+
+A first version had only the v4 terms (reconstruction, two-view consistency, TV, penalty). These ask only R*L = I, so the
+brightness can move freely between R and L; on CPU test data L went to 1 (R = input) or to the floor 0.05 (R flat and bright).
+Fix, from `basepaper/s2unet/losses.py` (same helper functions, weights from `basepaper/config.py`, checked by a unit test):
+- `L_il` (Eq. 17, `--w_il` 0.01): final L close to max-RGB of the original image.
+- `L_R` entropy part (Eq. 15, `--lambda_entropy` 0.15): max channel of R_k close to histogram-equalised max-RGB, omega_k = 0.3 / 1.
+- `L_s` (Eq. 16, `--lambda_ls` 0.1, `--theta` 0.1): edge-aware smoothness of L_k, weights from the detached gradient of R_k.
+The gradient part of Eq. 15 is not used: v4 section 4 replaces it by the noise-weighted TV. Set a weight to 0 to switch a term off.
+
+Second cause found on CPU: the hard clamp (the projection) gives zero gradient outside its bounds, so a saturated L-Prox output
+(all pixels at 1 or at the floor) could never come back. `--projection straight_through` (default, interim): clamp in the forward
+pass, gradient passes. `--projection hard` is the plain clamp. The S2UNet base code has no clamp at all.
+
+Balance note: the base code SUMS the reconstruction over stages 1..T; phase5 AVERAGES it over the start and the stages (`rec_all_states`),
+while the anchors are summed over the stages as in the base. So the anchors are about 3x stronger relative to reconstruction than in
+S2UNet. This is the balance that was tested on CPU; it is not tuned. The exact start is exact for views inside [0, R_max]
+(a noisy view slightly outside is clamped by `analytic_start`).
+
+Gain view (v4 section 6): the loss formulas are implemented (`--w_eq`, default 0 = off). G (smooth random gain in [0.3, 1]) and
+the mask m_eq (G * sg(L(V1)) >= eps_L) are interim because v4 defers them to v3. Costs a third forward pass.
 
 ## Interim values: NOT from v4
 
@@ -34,7 +57,7 @@ v4 says everything it does not list "still stands" from v3. v3 was not available
 
 ## Not implemented in this step
 
-Gain view and equivariance loss (v4 section 6, needs the gain field and mask from v3), the C2 enhancement stage and its prior (sections 7-8), the chroma / white-patch anchors, the edge-aware illumination smoothness, the ELLIE metric, and the LOL-v2 overlap check (section 9).
+Gain view as default (implemented but off, see above), the C2 enhancement stage and its prior (sections 7-8), the chroma / white-patch anchors (v3), the ELLIE metric, and the LOL-v2 overlap check (section 9).
 
 ## Run
 

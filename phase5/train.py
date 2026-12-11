@@ -1,0 +1,190 @@
+"""Train the Phase 5 decomposition (proposal v4, sections 1-4 and 9). Self-supervised: only low-light images are
+used for the loss. A held-out validation split (with references, used only for monitoring and checkpoint choice)
+is taken from our485; the external test set is evaluated once at the end, if given.
+
+Run from the repository root:   python -m phase5.train --train_dir .../our485/low --train_high_dir .../our485/high ...
+"""
+import argparse
+import json
+import os
+import time
+
+import torch
+from torch.utils.data import DataLoader
+from tqdm import tqdm
+
+from . import _ABLATION  # noqa: F401
+from s2unet.dataset import PairedTestDataset  # noqa: E402
+from s2unet.utils import AverageMeter, count_parameters, psnr, save_checkpoint, set_seed, ssim  # noqa: E402
+
+from .config import Phase5Config
+from .data import NamedLowDataset, NamedPairDataset, make_split, save_split
+from .losses import Phase5Loss, make_views
+from .model import Phase5Net
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Phase 5 decomposition (v4)")
+    p.add_argument("--train_dir", required=True, help="LOL-v1 our485/low")
+    p.add_argument("--train_high_dir", default=None, help="our485/high; gives references for the validation split")
+    p.add_argument("--val_count", type=int, default=50, help="v4 section 9: 50 images held out for validation")
+    p.add_argument("--split_seed", type=int, default=0)
+    p.add_argument("--test_low_dir", default=None, help="external test low images, evaluated ONCE at the end")
+    p.add_argument("--test_high_dir", default=None)
+    p.add_argument("--test_size", type=int, default=256, help="0 = native resolution")
+    p.add_argument("--out_dir", required=True)
+    p.add_argument("--epochs", type=int, default=120)
+    p.add_argument("--batch_size", type=int, default=16)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--weight_decay", type=float, default=0.01)
+    p.add_argument("--patch_size", type=int, default=256)
+    p.add_argument("--num_workers", type=int, default=2)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--save_every", type=int, default=10)
+    p.add_argument("--show_image", default=None, help="file name inside the validation split (default: its first image)")
+    p.add_argument("--show_every", type=int, default=10)
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    d = Phase5Config()
+    for name in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps", "tau_init", "clean_view_prob",
+                 "w_rec", "w_cons", "w_tv", "w_pen", "num_stages", "tv_weight", "tv_kappa"):
+        p.add_argument(f"--{name}", type=type(getattr(d, name)), default=getattr(d, name),
+                       choices=(["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"]
+                                if name == "tv_weight" else (["interim_maxrgb", "three_filter"] if name == "init" else None)))
+    p.add_argument("--no_rec_all_states", action="store_true", help="reconstruction at the last stage only")
+    return p.parse_args()
+
+
+@torch.no_grad()
+def evaluate(model, loader, device):
+    model.eval()
+    m = {k: AverageMeter() for k in ("psnr_rgb", "ssim_rgb", "psnr_y", "ssim_y")}
+    for batch in loader:
+        low, high = batch["low"].to(device), batch["high"].to(device)
+        enh = model.enhance(low)
+        for i in range(low.shape[0]):
+            m["psnr_rgb"].update(psnr(enh[i], high[i], "rgb"))
+            m["ssim_rgb"].update(ssim(enh[i], high[i], "rgb"))
+            m["psnr_y"].update(psnr(enh[i], high[i], "y"))
+            m["ssim_y"].update(ssim(enh[i], high[i], "y"))
+    model.train()
+    return {k: v.avg for k, v in m.items()}
+
+
+@torch.no_grad()
+def show_panel(model, dataset, name, out_dir, epoch, device):
+    """input | enhanced (R_T) | L_T | reference, for one validation image; saved as a PNG and shown in a notebook."""
+    import numpy as np
+    from PIL import Image
+    idx = dataset.names.index(name)
+    item = dataset[idx]
+    low = item["low"].unsqueeze(0).to(device)
+    model.eval()
+    out = model(low)
+    model.train()
+    enh = out["R"].clamp(0, 1)
+    ell = out["L"].clamp(0, 1).repeat(1, 3, 1, 1)
+    panels = [low, enh, ell] + ([item["high"].unsqueeze(0).to(device)] if "high" in item else [])
+    arr = (torch.cat([q[0] for q in panels], dim=2).permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
+    os.makedirs(os.path.join(out_dir, "panels"), exist_ok=True)
+    img = Image.fromarray(arr)
+    img.save(os.path.join(out_dir, "panels", f"epoch_{epoch:03d}.png"))
+    print(f"[show] {name}: epoch {epoch}, current model: input | enhanced (R_T) | L_T"
+          + (" | reference" if "high" in item else ""))
+    try:
+        from IPython.display import display
+        display(img)
+    except ImportError:
+        pass
+
+
+def main():
+    args = parse_args()
+    cfg = Phase5Config(**{k: getattr(args, k) for k in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps",
+                                                         "tau_init", "clean_view_prob", "w_rec", "w_cons", "w_tv",
+                                                         "w_pen", "num_stages", "tv_weight", "tv_kappa")})
+    cfg.rec_all_states = not args.no_rec_all_states
+    set_seed(args.seed)
+    device = torch.device(args.device)
+    os.makedirs(args.out_dir, exist_ok=True)
+
+    train_names, val_names = make_split(args.train_dir, args.val_count, args.split_seed)
+    save_split(os.path.join(args.out_dir, "split.json"), train_names, val_names, args.split_seed)
+    train_set = NamedLowDataset(args.train_dir, train_names, args.patch_size)
+    loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers,
+                        pin_memory=(device.type == "cuda"))
+    val_set = val_loader = None
+    if val_names and args.train_high_dir:
+        val_set = NamedPairDataset(args.train_dir, args.train_high_dir, val_names, args.patch_size)
+        val_loader = DataLoader(val_set, batch_size=1, shuffle=False, num_workers=0)
+    elif val_names:
+        val_set = NamedLowDataset(args.train_dir, val_names, args.patch_size)
+        print("WARNING: no --train_high_dir, so no validation PSNR and best.pth is not selected; last.pth only.")
+    show_name = args.show_image or (val_names[0] if val_names else None)
+
+    model = Phase5Net(cfg).to(device)
+    criterion = Phase5Loss(cfg).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.999), weight_decay=args.weight_decay)
+
+    print(f"Device            : {device}")
+    print(f"Training images   : {len(train_set)}  (validation split: {len(val_names)}, seed {args.split_seed})")
+    print(f"Trainable params  : {count_parameters(model):,} ({count_parameters(model) / 1e6:.4f} M)")
+    print(f"Start             : {cfg.init}  (interim)  eps_L={cfg.eps_L} R_max={cfg.r_max} d_L={cfg.d_L} d_R={cfg.d_R}")
+    print(f"Damped updates    : eps={cfg.damping_eps}, tau init {cfg.tau_init}, stages T={cfg.num_stages}")
+    print(f"Loss weights      : rec={cfg.w_rec} cons={cfg.w_cons} tv={cfg.w_tv} pen={cfg.w_pen} (interim); TV weight: {cfg.tv_weight}")
+    with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
+        json.dump({"phase5": cfg.to_dict(), "args": vars(args)}, fh, indent=2)
+
+    log_path = os.path.join(args.out_dir, "train_log.txt")
+    if os.path.exists(log_path):  # never append to the log of an earlier start
+        os.replace(log_path, log_path.replace(".txt", f".old_{int(time.time())}.txt"))
+    best_psnr = -1.0
+    wrote_best = False                     # best.pth of THIS run only; an old file in out_dir is never used
+    for epoch in range(args.epochs):
+        t0, meters = time.time(), {}
+        for batch in tqdm(loader, desc=f"epoch {epoch + 1}/{args.epochs}", leave=False):
+            low = batch["low"].to(device, non_blocking=True)
+            v1, v2 = make_views(low, cfg)
+            terms = criterion(model(v1), model(v2), low)
+            optimizer.zero_grad(set_to_none=True)
+            terms["L_total"].backward()
+            optimizer.step()
+            for k, v in terms.items():
+                meters.setdefault(k, AverageMeter()).update(v.item(), low.shape[0])
+        line = (f"epoch {epoch + 1:3d}/{args.epochs}  " + " ".join(f"{k}={m.avg:.4f}" for k, m in meters.items())
+                + f"  tau_R={[round(x, 2) for x in model.tau_r.tolist()]} tau_L={[round(x, 2) for x in model.tau_l.tolist()]}"
+                + f"  ({time.time() - t0:.1f}s)")
+        if val_loader is not None:
+            m = evaluate(model, val_loader, device)
+            line += ("  |  PSNR(RGB) {psnr_rgb:.3f} SSIM(RGB) {ssim_rgb:.4f}  PSNR(Y) {psnr_y:.3f} SSIM(Y) {ssim_y:.4f}"
+                     ).format(**m)
+            if m["psnr_rgb"] > best_psnr:
+                best_psnr = m["psnr_rgb"]
+                save_checkpoint(os.path.join(args.out_dir, "best.pth"), model, optimizer, epoch + 1,
+                                {"best_psnr": best_psnr, "metrics": m, "selected_on": "validation split"})
+                wrote_best = True
+                line += "   <- best (validation)"
+        print(line)
+        with open(log_path, "a") as fh:
+            fh.write(line + "\n")
+        save_checkpoint(os.path.join(args.out_dir, "last.pth"), model, optimizer, epoch + 1, {"best_psnr": best_psnr})
+        if show_name and (epoch + 1) % args.show_every == 0:
+            show_panel(model, val_set, show_name, args.out_dir, epoch + 1, device)
+        if (epoch + 1) % args.save_every == 0:
+            save_checkpoint(os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"), model, optimizer, epoch + 1)
+
+    if args.test_low_dir and args.test_high_dir:  # v4 section 9: external test evaluated once, at the end
+        test = DataLoader(PairedTestDataset(args.test_low_dir, args.test_high_dir,
+                                            size=args.test_size or None), batch_size=1)
+        res = {"last": evaluate(model, test, device)}
+        best_path = os.path.join(args.out_dir, "best.pth")
+        if wrote_best and os.path.exists(best_path):
+            model.load_state_dict(torch.load(best_path, map_location=device)["model"])
+            res["best_on_validation"] = evaluate(model, test, device)
+        print("FINAL TEST (after training, nothing chosen from it):", json.dumps(res))
+        with open(os.path.join(args.out_dir, "test_results.json"), "w") as fh:
+            json.dump(res, fh, indent=1)
+    print("Training finished. Checkpoints in", args.out_dir)
+
+
+if __name__ == "__main__":
+    main()

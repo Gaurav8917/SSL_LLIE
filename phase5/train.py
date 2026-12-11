@@ -5,6 +5,7 @@ is taken from our485; the external test set is evaluated once at the end, if giv
 Run from the repository root:   python -m phase5.train --train_dir .../our485/low --train_high_dir .../our485/high ...
 """
 import argparse
+import copy
 import json
 import os
 import time
@@ -71,25 +72,31 @@ def evaluate(model, loader, device):
 
 
 @torch.no_grad()
-def show_panel(model, dataset, name, out_dir, epoch, device):
-    """input | enhanced (R_T) | L_T | reference, for one validation image; saved as a PNG and shown in a notebook."""
-    import numpy as np
+def show_panel(models, dataset, name, out_dir, epoch, device):
+    """One row per model in `models` = [(label, model), ...]:
+    input | enhanced (R_T) | L_T | reference, for one validation image. Saved as a PNG and shown in a notebook."""
     from PIL import Image
     idx = dataset.names.index(name)
     item = dataset[idx]
     low = item["low"].unsqueeze(0).to(device)
-    model.eval()
-    out = model(low)
-    model.train()
-    enh = out["R"].clamp(0, 1)
-    ell = out["L"].clamp(0, 1).repeat(1, 3, 1, 1)
-    panels = [low, enh, ell] + ([item["high"].unsqueeze(0).to(device)] if "high" in item else [])
-    arr = (torch.cat([q[0] for q in panels], dim=2).permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
+    rows = []
+    for label, m in models:
+        was_training = m.training
+        m.eval()
+        out = m(low)
+        m.train(was_training)
+        enh = out["R"].clamp(0, 1)
+        ell = out["L"].clamp(0, 1).repeat(1, 3, 1, 1)
+        panels = [low, enh, ell] + ([item["high"].unsqueeze(0).to(device)] if "high" in item else [])
+        rows.append(torch.cat([q[0] for q in panels], dim=2))
+    arr = (torch.cat(rows, dim=1).permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
     os.makedirs(os.path.join(out_dir, "panels"), exist_ok=True)
     img = Image.fromarray(arr)
     img.save(os.path.join(out_dir, "panels", f"epoch_{epoch:03d}.png"))
-    print(f"[show] {name}: epoch {epoch}, current model: input | enhanced (R_T) | L_T"
+    print(f"[show] {name}: epoch {epoch}. Columns: input | enhanced (R_T) | L_T"
           + (" | reference" if "high" in item else ""))
+    for i, (label, _) in enumerate(models):
+        print(f"       row {i + 1}: {label}")
     try:
         from IPython.display import display
         display(img)
@@ -139,6 +146,7 @@ def main():
         os.replace(log_path, log_path.replace(".txt", f".old_{int(time.time())}.txt"))
     best_psnr = -1.0
     wrote_best = False                     # best.pth of THIS run only; an old file in out_dir is never used
+    best_model, best_epoch = None, 0       # in-memory copy of the best-so-far model, only used for the panel
     for epoch in range(args.epochs):
         t0, meters = time.time(), {}
         for batch in tqdm(loader, desc=f"epoch {epoch + 1}/{args.epochs}", leave=False):
@@ -162,13 +170,19 @@ def main():
                 save_checkpoint(os.path.join(args.out_dir, "best.pth"), model, optimizer, epoch + 1,
                                 {"best_psnr": best_psnr, "metrics": m, "selected_on": "validation split"})
                 wrote_best = True
+                best_epoch = epoch + 1
+                if show_name:
+                    best_model = copy.deepcopy(model).eval()
                 line += "   <- best (validation)"
         print(line)
         with open(log_path, "a") as fh:
             fh.write(line + "\n")
         save_checkpoint(os.path.join(args.out_dir, "last.pth"), model, optimizer, epoch + 1, {"best_psnr": best_psnr})
         if show_name and (epoch + 1) % args.show_every == 0:
-            show_panel(model, val_set, show_name, args.out_dir, epoch + 1, device)
+            rows = [(f"current model (epoch {epoch + 1})", model)]
+            if best_model is not None:
+                rows.append((f"best-so-far on validation (epoch {best_epoch})", best_model))
+            show_panel(rows, val_set, show_name, args.out_dir, epoch + 1, device)
         if (epoch + 1) % args.save_every == 0:
             save_checkpoint(os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"), model, optimizer, epoch + 1)
 

@@ -101,3 +101,12 @@ Files: `maps.py` (Multinex-style maps + ELLIE M), `enhance.py` (hypotheses, prio
 - Checkpoint (`--select val_loss`, default): best.pth = lowest label-free validation loss with FIXED noise (seeded). No reference image is used. Epochs 61-90 are not eligible (lambda changing); from epoch 91 the loss contains the enhancer terms and the comparison restarts. Until then best.pth is the best decomposition-only epoch. PSNR/SSIM are logged for monitoring only. `--select psnr` gives the old rule (uses ground truth).
 - INTERIM (not in v4 / not available): H3 (exposedness gain), LE-curve iterations (4), the small weighting network, the enhancer loss (exposure 0.5 on 16x16 patches + TV of L_enh), Multinex lightness/colour-difference definitions, ELLIE eps 1e-3 and E^G = mean(E^L).
 - Known small issues: E^G is a per-image mean, so training crops and full test images give slightly different M. The WLS solve (100 CG steps) runs on every forward with helpers on, which is slow.
+
+## Version B: paper-style reflectance smoothness (`--tv_form xexp`)
+
+Source: Zhang et al. 2021, arXiv 2103.00832, Eq. 7-8 (ICE-Net / RED-Net). Default stays `--tv_form tv` (Version A, unchanged).
+Replaces the dark-area TV on R (every stage k >= 1, weight `w_tvk`, omega_k as before) by mean( x exp(-lambda x) ), x = W * N(|grad R|), W = N(|grad G(R)|), G = mean filter.
+W has no gradient (as in the paper). Small x is pushed to 0 (noise, flat areas); x above 1/lambda is pushed up (edges sharpened).
+INTERIM (the paper's main text gives no values): lambda = 2.0 (`--tv_xexp_lambda`), mean filter 5 (`--tv_mean_k`), N = local min-max over a 7x7 window with eps 1e-2 (`--tv_norm_k`). Window sizes must be odd. The noise-variance weight of Version A is not used in this form.
+Not used from the paper: Poisson likelihood reconstruction (Eq. 6), the two-network design, W_I / W_R for the illumination loss (Eq. 9-11).
+Not tested on LOL/GPU yet.

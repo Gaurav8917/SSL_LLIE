@@ -170,14 +170,46 @@ def chroma_loss(R_T: torch.Tensor, image: torch.Tensor, cfg: Phase5Config) -> to
     return per_image.mean()
 
 
+def _local_norm(x: torch.Tensor, k: int) -> torch.Tensor:
+    """N(.): local min-max normalisation over a k x k window, output in [0, 1]. [Interim: the paper does not define N in the
+    main text.] Flat windows give 0."""
+    pad = k // 2
+    mx = F.max_pool2d(x, k, 1, pad)
+    mn = -F.max_pool2d(-x, k, 1, pad)
+    return (x - mn) / (mx - mn + 1e-2)     # eps 1e-2 [interim]: with 1e-6 near-flat windows gave gradients up to ~1e3
+
+
+def xexp_smoothness(R: torch.Tensor, cfg: Phase5Config) -> torch.Tensor:
+    """Paper Eq. 7-8 (Zhang et al. 2021): mean( x * exp(-lambda x) ),  x = W * N(|grad R|),  W = N(|grad G(R)|).
+    G = mean filter. W carries no gradient (as in the paper). Applied to the horizontal and vertical gradients of every channel.
+    Small x is pushed to 0 (noise, flat areas), x above 1/lambda is pushed up (details, edges are sharpened)."""
+    if cfg.tv_mean_k % 2 == 0 or cfg.tv_norm_k % 2 == 0:
+        raise ValueError("tv_mean_k and tv_norm_k must be odd")
+    with torch.no_grad():
+        Rs = F.avg_pool2d(R.detach(), cfg.tv_mean_k, 1, cfg.tv_mean_k // 2, count_include_pad=False)
+        wx = _local_norm((Rs[..., :, 1:] - Rs[..., :, :-1]).abs(), cfg.tv_norm_k)
+        wy = _local_norm((Rs[..., 1:, :] - Rs[..., :-1, :]).abs(), cfg.tv_norm_k)
+    gx = _local_norm((R[..., :, 1:] - R[..., :, :-1]).abs(), cfg.tv_norm_k)
+    gy = _local_norm((R[..., 1:, :] - R[..., :-1, :]).abs(), cfg.tv_norm_k)
+    x, y = wx * gx, wy * gy
+    lam = cfg.tv_xexp_lambda
+    return torch.mean(x * torch.exp(-lam * x)) + torch.mean(y * torch.exp(-lam * y))
+
+
 def dark_area_tv(out, cfg: Phase5Config):
     """v5 section 3.5 / D6: L_Rtv = sum_{k>=1} omega_k mean_{c,x}( wbar_c (|dx R_k,c| + |dy R_k,c|) ), with the noise weight
     w_c = sqrt(a sg(R_c) sg(L) + b) / (sg(L) + 1e-4), a = 1/s, b = (1/255)^2/12, normalised by its per-image mean.
-    This is `noise_weight` (mode detached_per_channel) and `weighted_tv`, applied to every stage k = 1..T."""
+    This is `noise_weight` (mode detached_per_channel) and `weighted_tv`, applied to every stage k = 1..T.
+    With tv_form = "xexp" the paper's x*exp(-lambda x) smoothness (`xexp_smoothness`) replaces it (Version B)."""
     states = out["states"][1:]
     loss = out["R"].new_zeros(())
     for omega, (R_k, L_k) in zip(_omegas(len(states), cfg), states):
-        loss = loss + omega * weighted_tv(R_k, noise_weight(R_k, L_k, cfg))
+        if cfg.tv_form == "xexp":
+            loss = loss + omega * xexp_smoothness(R_k, cfg)
+        elif cfg.tv_form == "tv":
+            loss = loss + omega * weighted_tv(R_k, noise_weight(R_k, L_k, cfg))
+        else:
+            raise ValueError(f"unknown tv_form: {cfg.tv_form!r}")
     return loss
 
 

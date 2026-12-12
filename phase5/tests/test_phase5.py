@@ -5,7 +5,7 @@ from phase5.config import Phase5Config
 from phase5.init_decomp import analytic_start
 from phase5.losses import Phase5Loss, make_views, noise_weight, weighted_tv
 from phase5.model import Phase5Net, project
-from phase5.losses import base_anchor_terms, chroma_loss, dark_area_tv, gaussian_blur, white_patch_loss
+from phase5.losses import xexp_smoothness, base_anchor_terms, chroma_loss, dark_area_tv, gaussian_blur, white_patch_loss
 
 torch.manual_seed(0)
 CFG = Phase5Config()
@@ -360,6 +360,74 @@ def test_decomposition_init_same_with_and_without_enhancer():
     sa, sb = a.state_dict(), b.state_dict()
     for k in sa:
         assert torch.equal(sa[k], sb[k]), k
+
+def test_xexp_smoothness_properties():
+    cfg = Phase5Config(tv_form="xexp")
+    flat = torch.full((1, 3, 32, 32), 0.4)
+    assert xexp_smoothness(flat, cfg).item() == 0.0                         # flat: x = 0
+    # the function f(x) = x exp(-lambda x): decreasing x lowers the loss below 1/lambda, increasing x lowers it above 1/lambda
+    lam = cfg.tv_xexp_lambda
+    f = lambda v: v * torch.exp(-lam * v)
+    lo, hi = torch.tensor(0.2), torch.tensor(0.9)
+    assert f(lo * 0.5) < f(lo) and f(hi * 1.2) < f(hi) and f(torch.tensor(1.0 / lam)) > f(lo) and f(torch.tensor(1.0 / lam)) > f(hi)
+    # W carries no gradient: the function's gradient must equal the gradient of a reference where W is a hand-built CONSTANT
+    from phase5.losses import _local_norm
+    import torch.nn.functional as _F
+    R = torch.rand(1, 3, 24, 24, requires_grad=True)
+    xexp_smoothness(R, cfg).backward()
+    g_fn = R.grad.clone()
+    assert torch.isfinite(g_fn).all() and g_fn.abs().sum() > 0
+    R2 = R.detach().clone().requires_grad_(True)
+    Rs = _F.avg_pool2d(R2.detach(), cfg.tv_mean_k, 1, cfg.tv_mean_k // 2, count_include_pad=False)
+    wx = _local_norm((Rs[..., :, 1:] - Rs[..., :, :-1]).abs(), cfg.tv_norm_k)               # constants
+    wy = _local_norm((Rs[..., 1:, :] - Rs[..., :-1, :]).abs(), cfg.tv_norm_k)
+    x = wx * _local_norm((R2[..., :, 1:] - R2[..., :, :-1]).abs(), cfg.tv_norm_k)
+    y = wy * _local_norm((R2[..., 1:, :] - R2[..., :-1, :]).abs(), cfg.tv_norm_k)
+    (torch.mean(x * torch.exp(-cfg.tv_xexp_lambda * x)) + torch.mean(y * torch.exp(-cfg.tv_xexp_lambda * y))).backward()
+    assert torch.allclose(g_fn, R2.grad, atol=1e-7)
+    # the same reference WITHOUT the detach on W gives a different gradient (so the check above can fail)
+    R3 = R.detach().clone().requires_grad_(True)
+    Rs3 = _F.avg_pool2d(R3, cfg.tv_mean_k, 1, cfg.tv_mean_k // 2, count_include_pad=False)
+    wx3 = _local_norm((Rs3[..., :, 1:] - Rs3[..., :, :-1]).abs(), cfg.tv_norm_k)
+    wy3 = _local_norm((Rs3[..., 1:, :] - Rs3[..., :-1, :]).abs(), cfg.tv_norm_k)
+    x3 = wx3 * _local_norm((R3[..., :, 1:] - R3[..., :, :-1]).abs(), cfg.tv_norm_k)
+    y3 = wy3 * _local_norm((R3[..., 1:, :] - R3[..., :-1, :]).abs(), cfg.tv_norm_k)
+    (torch.mean(x3 * torch.exp(-cfg.tv_xexp_lambda * x3)) + torch.mean(y3 * torch.exp(-cfg.tv_xexp_lambda * y3))).backward()
+    assert not torch.allclose(g_fn, R3.grad, atol=1e-7)
+    # near-flat input must not give huge gradients (eps of the normalisation)
+    flat = (0.4 + 1e-6 * torch.rand(1, 3, 24, 24)).requires_grad_(True)
+    xexp_smoothness(flat, cfg).backward()
+    assert flat.grad.abs().max() < 10.0, flat.grad.abs().max()
+    try:
+        xexp_smoothness(torch.rand(1, 3, 16, 16), Phase5Config(tv_form="xexp", tv_norm_k=6))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("even window size must raise")
+
+
+def test_tv_form_switch():
+    old = Phase5Config()
+    assert old.tv_form == "tv"                                              # default unchanged (Version A)
+    cfg = Phase5Config(tv_form="xexp")
+    R = [torch.rand(2, 3, 20, 20) for _ in range(4)]
+    L = [torch.rand(2, 1, 20, 20) * 0.9 + 0.05 for _ in range(4)]
+    out = _fake_out(L, R)
+    ref = sum(w * xexp_smoothness(R[k], cfg) for k, w in zip((1, 2, 3), (0.3, 0.3, 1.0)))
+    assert torch.allclose(dark_area_tv(out, cfg), ref, atol=1e-7)
+    assert not torch.allclose(dark_area_tv(out, cfg), dark_area_tv(out, old))
+    try:
+        dark_area_tv(out, Phase5Config(tv_form="bad"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown tv_form must raise")
+    net, crit = Phase5Net(cfg), Phase5Loss(cfg)                             # trains end to end
+    I = torch.rand(2, 3, 64, 64) ** 2
+    v1, v2 = make_views(I, cfg)
+    t = crit(net(v1), net(v2), I)
+    t["L_total"].backward()
+    assert torch.isfinite(t["L_Rtv"]) and all(torch.isfinite(p.grad).all() for p in net.parameters() if p.grad is not None)
 
 
 if __name__ == "__main__":

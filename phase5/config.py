@@ -37,6 +37,12 @@ class Phase5Config:
     gauss_s1: float = 2.0               # [interim] three scales, weights 1/3 each (plan Eqs. 9-11)
     gauss_s2: float = 8.0               # [interim]
     gauss_s3: float = 32.0              # [interim]
+    # ---- Version B: paper-style reflectance smoothing (Zhang et al. 2021, arXiv 2103.00832, Eq. 7-8). The paper does not
+    #      give these numbers in the main text: all [interim].
+    tv_form: str = "tv"                 # "tv" = noise-weighted L1 TV (Version A, default) | "xexp" = x*exp(-lambda x) form of the paper
+    tv_xexp_lambda: float = 2.0         # [interim] lambda of x*exp(-lambda x); the loss peaks at x = 1/lambda (here 0.5)
+    tv_mean_k: int = 5                  # [interim] mean-filter size G(.) for the weight W = N(|grad G(R)|)
+    tv_norm_k: int = 7                  # [interim] window of the local normalisation N (local min-max, output in [0, 1])
     # ---- helper maps (network input) and C2 enhancement. Defaults keep the tested behaviour: helpers off; the enhancer is built
     #      but only trained from epoch `enh_start` (user's step 10: epoch 61).
     helpers: str = "none"               # "none" | "multinex_ellie" (10 extra input channels to the first branch)

@@ -53,12 +53,14 @@ def parse_args():
                  "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride",
                  "wls_lambda", "wls_alpha", "wls_eps", "wls_guide_offset", "wls_iters", "bil_radius", "bil_sigma_s", "bil_sigma_r",
                  "gauss_s1", "gauss_s2", "gauss_s3", "helpers", "enhancer", "enh_start", "enh_lambda_start", "enh_lambda_end",
-                 "enh_lambda_epochs", "enh_channels", "w_enh_exp", "w_enh_tv", "enh_exp_target", "ellie_eps", "le_iters"):
+                 "enh_lambda_epochs", "enh_channels", "w_enh_exp", "w_enh_tv", "enh_exp_target", "ellie_eps", "le_iters",
+                 "tv_form", "tv_xexp_lambda", "tv_mean_k", "tv_norm_k"):
         p.add_argument(f"--{name}", type=type(getattr(d, name)),
                        default=(None if name in PRESETS["v5"] else getattr(d, name)),
                        choices={"tv_weight": ["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"],
                                 "init": ["interim_maxrgb", "three_filter"], "projection": ["hard", "straight_through"],
-                                "helpers": ["none", "multinex_ellie"], "enhancer": ["on", "off"]}.get(name))
+                                "helpers": ["none", "multinex_ellie"], "enhancer": ["on", "off"],
+                                "tv_form": ["tv", "xexp"]}.get(name))
     p.add_argument("--loss_set", choices=sorted(PRESETS), default="v5",
                    help="v5 = v5 plan losses (default); s2unet_anchors = the previous default; flags given explicitly always win")
     p.add_argument("--select", choices=["val_loss", "psnr"], default="val_loss",
@@ -160,7 +162,8 @@ def main():
                  "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride",
                  "wls_lambda", "wls_alpha", "wls_eps", "wls_guide_offset", "wls_iters", "bil_radius", "bil_sigma_s", "bil_sigma_r",
                  "gauss_s1", "gauss_s2", "gauss_s3", "helpers", "enhancer", "enh_start", "enh_lambda_start", "enh_lambda_end",
-                 "enh_lambda_epochs", "enh_channels", "w_enh_exp", "w_enh_tv", "enh_exp_target", "ellie_eps", "le_iters")})
+                 "enh_lambda_epochs", "enh_channels", "w_enh_exp", "w_enh_tv", "enh_exp_target", "ellie_eps", "le_iters",
+                 "tv_form", "tv_xexp_lambda", "tv_mean_k", "tv_norm_k")})
     cfg.rec_all_states = not args.no_rec_all_states
     set_seed(args.seed)
     device = torch.device(args.device)
@@ -195,7 +198,8 @@ def main():
     print(f"Damped updates    : eps={cfg.damping_eps}, tau init {cfg.tau_init}, stages T={cfg.num_stages}")
     print(f"Loss weights      : rec={cfg.w_rec} cons={cfg.w_cons} tv={cfg.w_tv} pen={cfg.w_pen} (interim); TV weight: {cfg.tv_weight}")
     print(f"Pipeline          : helpers={cfg.helpers} | enhancer={cfg.enhancer} (from epoch {cfg.enh_start}, lambda {cfg.enh_lambda_start}->{cfg.enh_lambda_end} over {cfg.enh_lambda_epochs}) | best.pth chosen by: {args.select}")
-    print(f"Loss set          : {cfg.loss_set} | w_wp={cfg.w_wp} w_chroma={cfg.w_chroma} w_tvk={cfg.w_tvk}")
+    print(f"Loss set          : {cfg.loss_set} | w_wp={cfg.w_wp} w_chroma={cfg.w_chroma} w_tvk={cfg.w_tvk} | R smoothness form: {cfg.tv_form}"
+          + (f" (lambda={cfg.tv_xexp_lambda}, mean k={cfg.tv_mean_k}, norm k={cfg.tv_norm_k})" if cfg.tv_form == "xexp" else ""))
     print(f"Anchors (S2UNet)  : w_il={cfg.w_il} lambda_entropy={cfg.lambda_entropy} lambda_ls={cfg.lambda_ls} theta={cfg.theta} | projection={cfg.projection} | w_eq={cfg.w_eq}")
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase5": cfg.to_dict(), "args": vars(args)}, fh, indent=2)

@@ -24,6 +24,19 @@ class Phase5Config:
     projection: str = "straight_through"   # [interim] gradient of the projections Pi: "hard" = plain clamp (zero gradient outside the
                                           # bounds, a saturated state can never recover); "straight_through" = clamp in the forward
                                           # pass, identity in the backward pass. v4 does not say; the S2UNet base code has no clamp.
+    # ---- three-filter start (init = "three_filter"). The plan gives the filters but NO numeric settings: all [interim],
+    #      not tuned. v4 says they are chosen once before any ablation and then fixed.
+    wls_lambda: float = 1.0             # [interim] Farbman default
+    wls_alpha: float = 1.2              # [interim] Farbman default
+    wls_eps: float = 1e-4               # [interim] Farbman default
+    wls_guide_offset: float = 0.01      # [interim] guide = log(maxRGB + offset)
+    wls_iters: int = 100                # [interim] fixed CG steps; relative residual about 1e-2 at 256x256 (60 steps gave 6e-2)
+    bil_radius: int = 4                 # [interim] window (2r+1)^2 = 9x9
+    bil_sigma_s: float = 2.0            # [interim]
+    bil_sigma_r: float = 0.1            # [interim]
+    gauss_s1: float = 2.0               # [interim] three scales, weights 1/3 each (plan Eqs. 9-11)
+    gauss_s2: float = 8.0               # [interim]
+    gauss_s3: float = 32.0              # [interim]
     # ---- damped updates (v4 section 3)
     damping_eps: float = 1e-4           # [v4] epsilon = 1e-4
     tau_init: float = 0.5               # [interim] v4: per-stage learnable scalar in (0, 1] by a sigmoid; init not given

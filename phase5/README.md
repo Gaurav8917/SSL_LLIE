@@ -84,3 +84,10 @@ Formulas are from the v5 plan, as given by the user. `--loss_set v5` is the defa
 Interim (not in the v5 text, my choices): omega_k = 0.3 for k < T and 1.0 for k = T (S2UNet base values); Gaussian kernel radius ceil(3 sigma) with reflect padding; gradient magnitude by forward differences; an image with an empty chroma mask gives 0; both views averaged. The chroma mask thresholds (0.05 and 0.02) are plan defaults still to be confirmed.
 Assumption: in the v5 set, L_il, the entropy anchor and the final-R TV are OFF (v5 lists the white-patch anchor and the multi-stage TV instead). L_s keeps weight 0.1.
 Not tested on LOL/GPU yet. Only 17 unit tests and a CPU smoke run.
+
+## Three-filter start (`--init three_filter`)
+
+L0 = max-RGB of the network input. L_init = clamp(mean of WLS(L0), bilateral(L0), multiscale Gaussian(L0), eps_L, 1), equal weights. R_init = I / L_init (exact, tested).
+Files: `filters.py` (three filters), `init_decomp.py`. The saliency plan gives the filters but no numeric settings; all settings in `config.py` (`wls_*`, `bil_*`, `gauss_s*`) are [interim] and NOT tuned. WLS uses Farbman weights with a log(maxRGB + 0.01) guide, solved by 100 fixed CG steps (relative residual about 1e-2 at 256x256).
+Default start stays `interim_maxrgb`; three_filter is opt-in. Not tested on LOL/GPU.
+Not yet built: helper maps (Multinex, ELLIE M) as network inputs, enhancement L_enh, epoch-61 switch, checkpoint choice without ground truth.

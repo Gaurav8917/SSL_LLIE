@@ -112,12 +112,36 @@ def test_gradients_and_clip_stats():
     assert all(p.grad is None or torch.isfinite(p.grad).all() for p in net.parameters())
 
 
-def test_three_filter_not_silently_replaced():
+def test_three_filter_start_exact_and_in_range():
+    cfg = Phase5Config(init="three_filter", wls_iters=40)
+    x = edge_image()
+    r, l = analytic_start(x, "three_filter", cfg.eps_L, cfg.r_max, cfg)
+    assert l.min() >= cfg.eps_L - 1e-7 and l.max() <= 1.0 + 1e-7
+    assert torch.allclose(r * l, x, atol=1e-6), (r * l - x).abs().max()
     try:
-        analytic_start(torch.rand(1, 3, 4, 4), "three_filter", 0.05, 2.0)
-    except NotImplementedError:
+        analytic_start(x, "three_filter", cfg.eps_L, cfg.r_max)
+    except ValueError:
         return
-    raise AssertionError("three_filter must raise until v3 section 1 is available")
+    raise AssertionError("three_filter without cfg must raise")
+
+
+def test_filters_basic_properties():
+    from phase5.filters import bilateral, multiscale_gaussian, wls, wls_residual
+    c = torch.full((2, 1, 24, 24), 0.4)
+    assert torch.allclose(wls(c, 1.0, 1.2, 1e-4, 0.01, 20), c, atol=1e-5)          # constant stays constant
+    assert torch.allclose(bilateral(c, 3, 2.0, 0.1), c, atol=1e-6)
+    assert torch.allclose(multiscale_gaussian(c, (1.0, 2.0, 4.0)), c, atol=1e-5)
+    step = torch.zeros(1, 1, 32, 32)
+    step[..., 16:] = 0.8
+    step = step + 0.1                                                               # edge 0.1 | 0.9
+    for out in (wls(step, 1.0, 1.2, 1e-4, 0.01, 60), bilateral(step, 4, 2.0, 0.1)):
+        assert out[..., 8].mean() < 0.2 and out[..., 24].mean() > 0.8, "edge must be kept"   # edge-preserving
+    # WLS: CG solves its own linear system (relative residual small)
+    g = torch.rand(2, 1, 32, 32) * 0.8 + 0.1
+    u = wls(g, 1.0, 1.2, 1e-4, 0.01, 200)
+    assert wls_residual(u, g, wls.last_apply).max() < 1e-3
+    # all three are averages of the input: output stays inside [min, max] (up to CG error for WLS)
+    assert bilateral(g, 3, 2.0, 0.1).min() >= g.min() - 1e-6 and bilateral(g, 3, 2.0, 0.1).max() <= g.max() + 1e-6
 
 
 def test_clip_fraction_per_bound():

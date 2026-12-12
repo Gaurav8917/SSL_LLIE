@@ -96,7 +96,7 @@ class Phase5Net(nn.Module):
         """
         cfg = self.cfg
         eps, eps_L, r_max = cfg.damping_eps, cfg.eps_L, cfg.r_max
-        r_init, l_init = analytic_start(view, cfg.init, eps_L, r_max)
+        r_init, l_init = analytic_start(view, cfg.init, eps_L, r_max, cfg)
         z_r, z_l = self.branch(view)
         r_pre = r_init + cfg.d_R * torch.tanh(z_r)
         l_pre = l_init * torch.exp(cfg.d_L * torch.tanh(z_l))

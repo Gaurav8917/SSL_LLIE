@@ -49,7 +49,9 @@ def parse_args():
     for name in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps", "tau_init", "clean_view_prob",
                  "w_rec", "w_cons", "w_tv", "w_pen", "num_stages", "tv_weight", "tv_kappa", "w_eq", "gain_min", "gain_grid",
                  "w_il", "lambda_entropy", "lambda_ls", "theta", "projection",
-                 "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride"):
+                 "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride",
+                 "wls_lambda", "wls_alpha", "wls_eps", "wls_guide_offset", "wls_iters", "bil_radius", "bil_sigma_s", "bil_sigma_r",
+                 "gauss_s1", "gauss_s2", "gauss_s3"):
         p.add_argument(f"--{name}", type=type(getattr(d, name)),
                        default=(None if name in PRESETS["v5"] else getattr(d, name)),
                        choices=(["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"]
@@ -118,7 +120,9 @@ def main():
                                                          "tau_init", "clean_view_prob", "w_rec", "w_cons", "w_tv",
                                                          "w_pen", "num_stages", "tv_weight", "tv_kappa", "w_eq", "gain_min", "gain_grid",
                  "w_il", "lambda_entropy", "lambda_ls", "theta", "projection",
-                 "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride")})
+                 "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride",
+                 "wls_lambda", "wls_alpha", "wls_eps", "wls_guide_offset", "wls_iters", "bil_radius", "bil_sigma_s", "bil_sigma_r",
+                 "gauss_s1", "gauss_s2", "gauss_s3")})
     cfg.rec_all_states = not args.no_rec_all_states
     set_seed(args.seed)
     device = torch.device(args.device)

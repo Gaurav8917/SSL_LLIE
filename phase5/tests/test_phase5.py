@@ -255,6 +255,113 @@ def test_v5_loss_set_and_gradients():
     assert all(torch.isfinite(p.grad).all() for p in net.parameters() if p.grad is not None)
 
 
+# ---------------------------------------------------------------- helper maps, ELLIE, C2 enhancer, selection
+def test_helper_maps_and_ellie():
+    from phase5.maps import N_HELPER, ellie_map, helper_maps
+    x = torch.rand(2, 3, 24, 24)
+    h = helper_maps(x, CFG)
+    assert h.shape == (2, N_HELPER, 24, 24) and torch.isfinite(h).all() and not h.requires_grad
+    v = torch.full((1, 1, 16, 16), 0.2)                 # flat V: E^L = 0.2, beta = 0.8, M = log2(0.8 / (0.2 + eps) + 1)
+    expect = torch.log2(torch.tensor(0.8 / (0.2 + CFG.ellie_eps) + 1.0))
+    assert torch.allclose(ellie_map(v, CFG), expect.expand_as(v), atol=1e-3)
+    dark = torch.full((1, 1, 16, 16), 0.05)
+    bright = torch.full((1, 1, 16, 16), 0.9)
+    assert ellie_map(dark, CFG).mean() > 1.0 > ellie_map(bright, CFG).mean()      # M > 1 = under-exposed
+
+
+def test_helpers_keep_exact_start():
+    cfg = Phase5Config(helpers="multinex_ellie", init="three_filter", wls_iters=20, enhancer="off")
+    net = Phase5Net(cfg)
+    x = edge_image()
+    out = net(x)
+    r0, l0 = out["states"][0]
+    r_i, l_i = analytic_start(x, "three_filter", cfg.eps_L, cfg.r_max, cfg)
+    assert torch.allclose(r0, r_i, atol=1e-6) and torch.allclose(l0, l_i, atol=1e-6)
+
+
+def test_pyramid_properties():
+    from phase5.enhance import collapse, laplacian_pyramid, pyramid_fuse
+    for size in ((33, 47), (32, 32), (17, 9)):
+        x = torch.rand(2, 1, *size)
+        assert torch.allclose(collapse(laplacian_pyramid(x, 5)), x, atol=1e-5), size       # T4-1
+    H = torch.rand(2, 5, 24, 30)
+    one = torch.zeros(2, 5, 24, 30)
+    one[:, 3] = 1.0
+    assert torch.allclose(pyramid_fuse(H, one, 5), H[:, 3:4], atol=1e-5)                    # T4-3: one-hot weight
+    X = torch.rand(2, 1, 24, 30)
+    w = torch.softmax(torch.randn(2, 5, 24, 30), dim=1)
+    assert torch.allclose(pyramid_fuse(X.repeat(1, 5, 1, 1), w, 5), X, atol=1e-5)           # T4-2: equal instances
+
+
+def test_hypotheses_range_and_prior():
+    from phase5.enhance import hypotheses, prior
+    L = torch.rand(2, 1, 20, 20) * 0.95 + 0.05
+    L[0, :, :, :4] = 0.95                                  # the v4 section 8 case: arctan alone would fall below L
+    M = torch.rand(2, 1, 20, 20) * 3
+    H = hypotheses(L, M, torch.rand(2, 1, 20, 20), CFG)
+    assert (H >= L - 1e-6).all() and (H <= 1.0 + 1e-6).all()
+    R = torch.rand(2, 3, 20, 20)
+    lp = prior(R, H, M, CFG)
+    pi = lp.exp()
+    assert torch.allclose(pi.sum(dim=1), torch.ones(2, 20, 20), atol=1e-5)
+    assert pi.min() >= CFG.enh_floor / (1 + 5 * CFG.enh_floor) - 1e-6                      # floor after renormalising
+    well = prior(R, H, torch.zeros_like(M), CFG).exp()                                     # M = 0: well exposed -> identity rule
+    assert well[:, 0].mean() > 0.9, well[:, 0].mean()
+
+
+def test_enhancer_range_stopgrad_and_zero_init():
+    from phase5.enhance import Enhancer, enhancer_loss, prior
+    enh = Enhancer(CFG)
+    R = (torch.rand(2, 3, 32, 32) * 1.2).requires_grad_(True)
+    L = (torch.rand(2, 1, 32, 32) * 0.9 + 0.05).requires_grad_(True)
+    d = enh(R, L, 1.0)
+    assert (d["L_enh"] <= 1.0 + 1e-6).all() and (d["L_enh"] >= L.detach() - 1e-6).all() and d["img"].min() >= 0 and d["img"].max() <= 1
+    enhancer_loss(d, CFG)["L_enh_total"].backward()
+    assert R.grad is None and L.grad is None, "no gradient may reach the decomposition"
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in enh.parameters())
+    # zero-init last conv: w = softmax(lambda log pi_hat), i.e. the prior alone
+    with torch.no_grad():
+        from phase5.maps import ellie_map
+        M = ellie_map(L.detach(), CFG)
+        lp = prior(R.detach(), d["H"], M, CFG)
+        assert torch.allclose(d["w"], torch.softmax(lp, dim=1), atol=1e-5)
+
+
+def test_enhancer_switch_buffers_and_schedule():
+    from phase5.train import enhancer_lambda
+    cfg = Phase5Config()
+    assert enhancer_lambda(61, cfg) == 1.0 and abs(enhancer_lambda(90, cfg) - 0.2) < 1e-6
+    assert abs(enhancer_lambda(75, cfg) - (1.0 - 0.8 * 14 / 29)) < 1e-6 and abs(enhancer_lambda(120, cfg) - 0.2) < 1e-6
+    net = Phase5Net(cfg)
+    x = torch.rand(1, 3, 32, 32)
+    before = net.enhance(x)
+    assert torch.allclose(before, net(x)["R"].clamp(0, 1))                  # inactive: output is R_T
+    net.set_enhancer(True, 0.5)
+    net2 = Phase5Net(cfg)
+    net2.load_state_dict(net.state_dict())                                  # active flag and lambda travel with the checkpoint
+    assert net2.enh_active and abs(float(net2.enh_lambda) - 0.5) < 1e-6
+    assert net2.enhance(x).shape == x.shape
+
+
+def test_validation_loss_label_free_and_deterministic():
+    from phase5.train import validation_loss
+    cfg = Phase5Config()
+    net, crit = Phase5Net(cfg), Phase5Loss(cfg)
+    ds = [{"low": torch.rand(3, 32, 32) ** 2} for _ in range(3)]            # no reference image anywhere
+    a = validation_loss(net, crit, ds, cfg, torch.device("cpu"))
+    b = validation_loss(net, crit, ds, cfg, torch.device("cpu"))
+    assert a == b and a > 0
+
+def test_decomposition_init_same_with_and_without_enhancer():
+    torch.manual_seed(42)
+    a = Phase5Net(Phase5Config(enhancer="off"))
+    torch.manual_seed(42)
+    b = Phase5Net(Phase5Config(enhancer="on"))
+    sa, sb = a.state_dict(), b.state_dict()
+    for k in sa:
+        assert torch.equal(sa[k], sb[k]), k
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

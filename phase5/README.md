@@ -91,3 +91,13 @@ L0 = max-RGB of the network input. L_init = clamp(mean of WLS(L0), bilateral(L0)
 Files: `filters.py` (three filters), `init_decomp.py`. The saliency plan gives the filters but no numeric settings; all settings in `config.py` (`wls_*`, `bil_*`, `gauss_s*`) are [interim] and NOT tuned. WLS uses Farbman weights with a log(maxRGB + 0.01) guide, solved by 100 fixed CG steps (relative residual about 1e-2 at 256x256).
 Default start stays `interim_maxrgb`; three_filter is opt-in. Not tested on LOL/GPU.
 Not yet built: helper maps (Multinex, ELLIE M) as network inputs, enhancement L_enh, epoch-61 switch, checkpoint choice without ground truth.
+
+## Helper maps, C2 enhancer, label-free checkpoint choice (added after c2ba55c)
+
+Files: `maps.py` (Multinex-style maps + ELLIE M), `enhance.py` (hypotheses, prior, pyramid fusion, enhancer loss), `train.py` (schedule, selection).
+- `--helpers multinex_ellie` adds 10 analytic channels (Y709, max, lightness, L2, Cb, Cr, r, g, S, M/4) to the first branch only. Default `none`. Exact start still holds (zero-init heads).
+- Enhancer (v4 sections 7-8): H0..H4 in [L,1]; prior pi from W_L, W_c, W_S, H0 rule, floor 0.02; w = softmax(z + lambda log pi); 5-level pyramid fusion; L_enh = min(1, max(L_blend + rho, L_T)); output = clip(R_T * L_enh, 0, 1). R_T and L_T are detached, so no gradient reaches the decomposition.
+- Schedule: decomposition only until epoch 60; enhancer joins at epoch 61 (`--enh_start`); lambda 1 -> 0.2 from epoch 61 to 90, then fixed. `--enhancer off` removes it. The enhancer is built last, so decomposition weights are identical with or without it for the same seed.
+- Checkpoint (`--select val_loss`, default): best.pth = lowest label-free validation loss with FIXED noise (seeded). No reference image is used. Epochs 61-90 are not eligible (lambda changing); from epoch 91 the loss contains the enhancer terms and the comparison restarts. Until then best.pth is the best decomposition-only epoch. PSNR/SSIM are logged for monitoring only. `--select psnr` gives the old rule (uses ground truth).
+- INTERIM (not in v4 / not available): H3 (exposedness gain), LE-curve iterations (4), the small weighting network, the enhancer loss (exposure 0.5 on 16x16 patches + TV of L_enh), Multinex lightness/colour-difference definitions, ELLIE eps 1e-3 and E^G = mean(E^L).
+- Known small issues: E^G is a per-image mean, so training crops and full test images give slightly different M. The WLS solve (100 CG steps) runs on every forward with helpers on, which is slow.

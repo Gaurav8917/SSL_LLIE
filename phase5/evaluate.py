@@ -31,7 +31,9 @@ def main():
     cfg = Phase5Config(**json.load(open(os.path.join(os.path.dirname(a.checkpoint), "config.json")))["phase5"])
     dev = torch.device(a.device)
     model = Phase5Net(cfg).to(dev)
-    model.load_state_dict(torch.load(a.checkpoint, map_location=dev)["model"])
+    missing = model.load_state_dict(torch.load(a.checkpoint, map_location=dev)["model"], strict=False)
+    if missing.missing_keys or missing.unexpected_keys:     # e.g. a checkpoint from before the enhancer existed
+        print("WARNING loading checkpoint: missing", missing.missing_keys[:4], "unexpected", missing.unexpected_keys[:4])
     model.eval()
     loader = DataLoader(PairedTestDataset(a.low_dir, a.high_dir, size=a.size or None), batch_size=1)
     m = {k: AverageMeter() for k in ("psnr_rgb", "ssim_rgb", "psnr_y", "ssim_y")}

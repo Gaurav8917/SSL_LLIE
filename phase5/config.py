@@ -37,6 +37,28 @@ class Phase5Config:
     gauss_s1: float = 2.0               # [interim] three scales, weights 1/3 each (plan Eqs. 9-11)
     gauss_s2: float = 8.0               # [interim]
     gauss_s3: float = 32.0              # [interim]
+    # ---- helper maps (network input) and C2 enhancement. Defaults keep the tested behaviour: helpers off; the enhancer is built
+    #      but only trained from epoch `enh_start` (user's step 10: epoch 61).
+    helpers: str = "none"               # "none" | "multinex_ellie" (10 extra input channels to the first branch)
+    ellie_eps: float = 1e-3             # [interim] eps in M = log2(beta/(E^L + eps) + 1)
+    enhancer: str = "on"                # "on" | "off"
+    enh_start: int = 61                 # [user step 10] enhancer joins at this epoch (1-based)
+    enh_lambda_start: float = 1.0       # [v4 section 7] prior strength 1 -> 0.2 over epochs 61-90, then fixed
+    enh_lambda_end: float = 0.2
+    enh_lambda_epochs: int = 30
+    enh_channels: int = 16              # [interim] width of the small weighting network
+    enh_levels: int = 5                 # [saliency plan] pyramid levels
+    enh_floor: float = 0.02             # [v4 section 7]
+    enh_rho: float = 0.05               # [v4 section 8]
+    enh_gain_sigma: float = 0.1         # [v4 section 7] g(x) = sigmoid((1 - M)/0.1)
+    wl_sigma: float = 0.2               # [v4 section 7]
+    wc_sigma: float = 2.0               # [v4 section 7]
+    ws_sigma: float = 5.0               # [v4 section 7]
+    le_iters: int = 4                   # [interim] Zero-DCE curve iterations for H_4
+    w_enh_exp: float = 1.0              # [interim] label-free enhancer loss (v4 gives none)
+    enh_exp_target: float = 0.5         # [interim]
+    enh_exp_patch: int = 16             # [interim]
+    w_enh_tv: float = 0.1               # [interim]
     # ---- damped updates (v4 section 3)
     damping_eps: float = 1e-4           # [v4] epsilon = 1e-4
     tau_init: float = 0.5               # [interim] v4: per-stage learnable scalar in (0, 1] by a sigmoid; init not given

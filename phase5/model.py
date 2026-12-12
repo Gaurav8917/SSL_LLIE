@@ -18,7 +18,9 @@ from s2unet.attention import ReflectanceChannelAttention, ReflectanceSpatialAtte
 from s2unet.proximal import IlluminationProx, ReflectanceProx  # noqa: E402
 
 from .config import Phase5Config
+from .enhance import Enhancer
 from .init_decomp import analytic_start
+from .maps import N_HELPER, helper_maps
 
 
 def project(x: torch.Tensor, lo: float, hi: float, mode: str) -> torch.Tensor:
@@ -34,10 +36,10 @@ def project(x: torch.Tensor, lo: float, hi: float, mode: str) -> torch.Tensor:
 class _Branch(nn.Module):
     """Predicts the two signed residual codes z_R (3 ch) and z_L (1 ch). No final activation, last convs zero-init."""
 
-    def __init__(self, c: int, reduction: int, slope: float):
+    def __init__(self, c: int, reduction: int, slope: float, in_ch: int = 3):
         super().__init__()
         act = lambda: nn.LeakyReLU(slope, inplace=True)
-        self.conv1 = nn.Sequential(nn.Conv2d(3, c, 3, padding=1), act())
+        self.conv1 = nn.Sequential(nn.Conv2d(in_ch, c, 3, padding=1), act())
         self.ca = ReflectanceChannelAttention(c, reduction, slope)
         self.conv2 = nn.Sequential(nn.Conv2d(c, c, 3, padding=1), act())
         self.sa = ReflectanceSpatialAttention(7)
@@ -57,13 +59,18 @@ class Phase5Net(nn.Module):
         cfg = cfg or Phase5Config()
         self.cfg = cfg
         c, T = cfg.base_channels, cfg.num_stages
-        self.branch = _Branch(c, cfg.attn_reduction, cfg.leaky_slope)
+        n_in = 3 + (N_HELPER if cfg.helpers == "multinex_ellie" else 0)
+        self.branch = _Branch(c, cfg.attn_reduction, cfg.leaky_slope, n_in)
+        self.register_buffer("enh_on", torch.zeros(()))          # 1 once the enhancer is active (saved with the checkpoint)
+        self.register_buffer("enh_lambda", torch.ones(()))       # prior strength lambda(t) (saved: it changes the output)
         self.r_prox = nn.ModuleList([ReflectanceProx(3, c, cfg.attn_reduction, 7, cfg.leaky_slope) for _ in range(T)])
         self.l_prox = nn.ModuleList([IlluminationProx(1, c, 2, 5, cfg.leaky_slope) for _ in range(T)])
         logit = torch.log(torch.tensor(cfg.tau_init) / (1.0 - torch.tensor(cfg.tau_init)))
         self.tau_r_logit = nn.Parameter(logit.repeat(T))
         self.tau_l_logit = nn.Parameter(logit.repeat(T))
         self.apply(self._init_weights)
+        # built LAST so that the random draws of the decomposition weights are the same with or without the enhancer
+        self.enh = Enhancer(cfg) if cfg.enhancer == "on" else None
 
     def _init_weights(self, m):
         if isinstance(m, (nn.Conv2d, nn.Linear)):
@@ -97,7 +104,12 @@ class Phase5Net(nn.Module):
         cfg = self.cfg
         eps, eps_L, r_max = cfg.damping_eps, cfg.eps_L, cfg.r_max
         r_init, l_init = analytic_start(view, cfg.init, eps_L, r_max, cfg)
-        z_r, z_l = self.branch(view)
+        if cfg.helpers == "multinex_ellie":
+            z_r, z_l = self.branch(torch.cat([view, helper_maps(view, cfg)], dim=1))
+        elif cfg.helpers == "none":
+            z_r, z_l = self.branch(view)
+        else:
+            raise ValueError(f"unknown helpers: {cfg.helpers!r}")
         r_pre = r_init + cfg.d_R * torch.tanh(z_r)
         l_pre = l_init * torch.exp(cfg.d_L * torch.tanh(z_l))
         cr, cl = [self._outside(r_pre, 0.0, r_max)], [self._outside(l_pre, eps_L, 1.0)]
@@ -123,7 +135,23 @@ class Phase5Net(nn.Module):
                 "clip_L_lo": cl[:, 0].mean(), "clip_L_hi": cl[:, 1].mean(),
                 "clip_R_start": clip_r_start, "clip_L_start": clip_l_start}
 
+    @property
+    def enh_active(self) -> bool:
+        return self.enh is not None and bool(self.enh_on.item() > 0.5)
+
+    def set_enhancer(self, active: bool, lam: float):
+        self.enh_on.fill_(1.0 if active else 0.0)
+        self.enh_lambda.fill_(lam)
+
+    def run_enhancer(self, out):
+        """C2 on a decomposition output (gradient-free towards the decomposition)."""
+        return self.enh(out["R"], out["L"], float(self.enh_lambda.item()))
+
     @torch.no_grad()
     def enhance(self, x: torch.Tensor) -> torch.Tensor:
-        """Test path: the image itself is the view; output = R_T clipped to [0, 1] (decomposition-only step)."""
-        return self.forward(x)["R"].clamp(0.0, 1.0)
+        """Test path: the image itself is the view. Before the enhancer is active: R_T clipped to [0, 1].
+        After: clip(R_T * L_enh, 0, 1)."""
+        out = self.forward(x)
+        if self.enh_active:
+            return self.run_enhancer(out)["img"]
+        return out["R"].clamp(0.0, 1.0)

@@ -20,6 +20,7 @@ from s2unet.utils import AverageMeter, count_parameters, psnr, save_checkpoint, 
 
 from .config import PRESETS, Phase5Config
 from .data import NamedLowDataset, NamedPairDataset, make_split, save_split
+from .enhance import enhancer_loss
 from .losses import Phase5Loss, make_gain_view, make_views
 from .model import Phase5Net
 
@@ -51,13 +52,18 @@ def parse_args():
                  "w_il", "lambda_entropy", "lambda_ls", "theta", "projection",
                  "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride",
                  "wls_lambda", "wls_alpha", "wls_eps", "wls_guide_offset", "wls_iters", "bil_radius", "bil_sigma_s", "bil_sigma_r",
-                 "gauss_s1", "gauss_s2", "gauss_s3"):
+                 "gauss_s1", "gauss_s2", "gauss_s3", "helpers", "enhancer", "enh_start", "enh_lambda_start", "enh_lambda_end",
+                 "enh_lambda_epochs", "enh_channels", "w_enh_exp", "w_enh_tv", "enh_exp_target", "ellie_eps", "le_iters"):
         p.add_argument(f"--{name}", type=type(getattr(d, name)),
                        default=(None if name in PRESETS["v5"] else getattr(d, name)),
-                       choices=(["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"]
-                                if name == "tv_weight" else (["interim_maxrgb", "three_filter"] if name == "init" else (["hard", "straight_through"] if name == "projection" else None))))
+                       choices={"tv_weight": ["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"],
+                                "init": ["interim_maxrgb", "three_filter"], "projection": ["hard", "straight_through"],
+                                "helpers": ["none", "multinex_ellie"], "enhancer": ["on", "off"]}.get(name))
     p.add_argument("--loss_set", choices=sorted(PRESETS), default="v5",
                    help="v5 = v5 plan losses (default); s2unet_anchors = the previous default; flags given explicitly always win")
+    p.add_argument("--select", choices=["val_loss", "psnr"], default="val_loss",
+                   help="how best.pth is chosen. val_loss (default, user's step 10) = lowest label-free validation loss, no reference "
+                        "images used; psnr = highest validation PSNR against the references (uses ground truth)")
     p.add_argument("--no_rec_all_states", action="store_true", help="reconstruction at the last stage only")
     return p.parse_args()
 
@@ -79,6 +85,35 @@ def evaluate(model, loader, device):
 
 
 @torch.no_grad()
+def validation_loss(model, criterion, dataset, cfg, device, seed=1234):
+    """Label-free validation loss: the decomposition loss (plus the enhancer loss once the enhancer is active) on the
+    validation images only, with FIXED noise (seeded, so every epoch sees the same noisy views). No reference image is used."""
+    from s2unet.utils import AverageMeter as _AM
+    was_training = model.training
+    model.eval()
+    meter = _AM()
+    devs = [device.index or 0] if device.type == "cuda" else []
+    with torch.random.fork_rng(devices=devs):
+        torch.manual_seed(seed)
+        for i in range(len(dataset)):
+            low = dataset[i]["low"].unsqueeze(0).to(device)
+            v1, v2 = make_views(low, cfg)
+            o1, o2 = model(v1), model(v2)
+            val = criterion(o1, o2, low)["L_total"].item()
+            if model.enh_active:
+                val += enhancer_loss(model.run_enhancer(o1), cfg)["L_enh_total"].item()
+            meter.update(val)
+    model.train(was_training)
+    return meter.avg
+
+
+def enhancer_lambda(epoch1: int, cfg) -> float:
+    """lambda(t): enh_lambda_start at epoch enh_start, linear to enh_lambda_end at epoch enh_start + enh_lambda_epochs - 1 (61..90), then fixed."""
+    t = min(1.0, max(0.0, (epoch1 - cfg.enh_start) / max(1, cfg.enh_lambda_epochs - 1)))   # reaches the end value at the last schedule epoch (90)
+    return cfg.enh_lambda_start + t * (cfg.enh_lambda_end - cfg.enh_lambda_start)
+
+
+@torch.no_grad()
 def show_panel(models, dataset, name, out_dir, epoch, device):
     """One row per model in `models` = [(label, model), ...]:
     input | enhanced (R_T) | L_T | reference, for one validation image. Saved as a PNG and shown in a notebook."""
@@ -91,17 +126,19 @@ def show_panel(models, dataset, name, out_dir, epoch, device):
         was_training = m.training
         m.eval()
         out = m(low)
+        enh = m.enhance(low)
+        extra = [m.run_enhancer(out)["L_enh"].repeat(1, 3, 1, 1)] if m.enh_active else []
         m.train(was_training)
-        enh = out["R"].clamp(0, 1)
         ell = out["L"].clamp(0, 1).repeat(1, 3, 1, 1)
-        panels = [low, enh, ell] + ([item["high"].unsqueeze(0).to(device)] if "high" in item else [])
+        panels = [low, enh, ell] + extra + ([item["high"].unsqueeze(0).to(device)] if "high" in item else [])
         rows.append(torch.cat([q[0] for q in panels], dim=2))
     arr = (torch.cat(rows, dim=1).permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
     os.makedirs(os.path.join(out_dir, "panels"), exist_ok=True)
     img = Image.fromarray(arr)
     img.save(os.path.join(out_dir, "panels", f"epoch_{epoch:03d}.png"))
-    print(f"[show] {name}: epoch {epoch}. Columns: input | enhanced (R_T) | L_T"
-          + (" | reference" if "high" in item else ""))
+    active = any(m.enh_active for _, m in models)
+    print(f"[show] {name}: epoch {epoch}. Columns: input | enhanced ({'R_T x L_enh' if active else 'R_T'}) | L_T"
+          + (" | L_enh" if active else "") + (" | reference" if "high" in item else ""))
     for i, (label, _) in enumerate(models):
         print(f"       row {i + 1}: {label}")
     try:
@@ -122,7 +159,8 @@ def main():
                  "w_il", "lambda_entropy", "lambda_ls", "theta", "projection",
                  "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride",
                  "wls_lambda", "wls_alpha", "wls_eps", "wls_guide_offset", "wls_iters", "bil_radius", "bil_sigma_s", "bil_sigma_r",
-                 "gauss_s1", "gauss_s2", "gauss_s3")})
+                 "gauss_s1", "gauss_s2", "gauss_s3", "helpers", "enhancer", "enh_start", "enh_lambda_start", "enh_lambda_end",
+                 "enh_lambda_epochs", "enh_channels", "w_enh_exp", "w_enh_tv", "enh_exp_target", "ellie_eps", "le_iters")})
     cfg.rec_all_states = not args.no_rec_all_states
     set_seed(args.seed)
     device = torch.device(args.device)
@@ -139,7 +177,11 @@ def main():
         val_loader = DataLoader(val_set, batch_size=1, shuffle=False, num_workers=0)
     elif val_names:
         val_set = NamedLowDataset(args.train_dir, val_names, args.patch_size)
-        print("WARNING: no --train_high_dir, so no validation PSNR and best.pth is not selected; last.pth only.")
+        print("NOTE: no --train_high_dir, so no PSNR is shown. best.pth is still chosen label-free (--select val_loss).")
+    if val_set is None:
+        print("WARNING: no validation split (--val_count 0): best.pth will not be written, only last.pth.")
+    elif args.select == "psnr" and val_loader is None:
+        print("WARNING: --select psnr needs --train_high_dir; best.pth will not be written, only last.pth.")
     show_name = args.show_image or (val_names[0] if val_names else None)
 
     model = Phase5Net(cfg).to(device)
@@ -152,6 +194,7 @@ def main():
     print(f"Start             : {cfg.init}  (interim)  eps_L={cfg.eps_L} R_max={cfg.r_max} d_L={cfg.d_L} d_R={cfg.d_R}")
     print(f"Damped updates    : eps={cfg.damping_eps}, tau init {cfg.tau_init}, stages T={cfg.num_stages}")
     print(f"Loss weights      : rec={cfg.w_rec} cons={cfg.w_cons} tv={cfg.w_tv} pen={cfg.w_pen} (interim); TV weight: {cfg.tv_weight}")
+    print(f"Pipeline          : helpers={cfg.helpers} | enhancer={cfg.enhancer} (from epoch {cfg.enh_start}, lambda {cfg.enh_lambda_start}->{cfg.enh_lambda_end} over {cfg.enh_lambda_epochs}) | best.pth chosen by: {args.select}")
     print(f"Loss set          : {cfg.loss_set} | w_wp={cfg.w_wp} w_chroma={cfg.w_chroma} w_tvk={cfg.w_tvk}")
     print(f"Anchors (S2UNet)  : w_il={cfg.w_il} lambda_entropy={cfg.lambda_entropy} lambda_ls={cfg.lambda_ls} theta={cfg.theta} | projection={cfg.projection} | w_eq={cfg.w_eq}")
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
@@ -161,47 +204,76 @@ def main():
     if os.path.exists(log_path):  # never append to the log of an earlier start
         os.replace(log_path, log_path.replace(".txt", f".old_{int(time.time())}.txt"))
     best_psnr = -1.0
+    best_val = float("inf")
+    prev_phase = -1
     wrote_best = False                     # best.pth of THIS run only; an old file in out_dir is never used
     best_model, best_epoch = None, 0       # in-memory copy of the best-so-far model, only used for the panel
     for epoch in range(args.epochs):
         t0, meters = time.time(), {}
+        enh_on = model.enh is not None and (epoch + 1) >= cfg.enh_start
+        # phase 0: decomposition only; 1: enhancer on, lambda still changing (not eligible for best.pth); 2: lambda fixed
+        phase = 0 if not enh_on else (1 if (epoch + 1) < cfg.enh_start + cfg.enh_lambda_epochs else 2)
+        if phase != prev_phase and phase == 2:
+            best_val = float("inf")          # the loss now contains the enhancer terms: start a new comparison
+        prev_phase = phase
+        model.set_enhancer(enh_on, enhancer_lambda(epoch + 1, cfg) if enh_on else cfg.enh_lambda_start)
         for batch in tqdm(loader, desc=f"epoch {epoch + 1}/{args.epochs}", leave=False):
             low = batch["low"].to(device, non_blocking=True)
             v1, v2 = make_views(low, cfg)
+            out1, out2 = model(v1), model(v2)
             if cfg.w_eq > 0:
                 gain, v3 = make_gain_view(low, cfg)                  # V3 = I * G, equivariance only (v4 section 6)
-                terms = criterion(model(v1), model(v2), low, out3=model(v3), gain=gain)
+                terms = criterion(out1, out2, low, out3=model(v3), gain=gain)
             else:
-                terms = criterion(model(v1), model(v2), low)
+                terms = criterion(out1, out2, low)
+            loss = terms["L_total"]
+            if enh_on:                                               # C2 trains on detached R_T, L_T: no gradient into the decomposition
+                eterms = enhancer_loss(model.run_enhancer(out1), cfg)
+                loss = loss + eterms["L_enh_total"]
+                terms = {**terms, "L_enh_total": eterms["L_enh_total"].detach(), "L_exp": eterms["L_exp"], "L_tvE": eterms["L_tvE"]}
             optimizer.zero_grad(set_to_none=True)
-            terms["L_total"].backward()
+            loss.backward()
             optimizer.step()
             for k, v in terms.items():
                 meters.setdefault(k, AverageMeter()).update(v.item(), low.shape[0])
         line = (f"epoch {epoch + 1:3d}/{args.epochs}  " + " ".join(f"{k}={m.avg:.4f}" for k, m in meters.items())
                 + f"  tau_R={[round(x, 2) for x in model.tau_r.tolist()]} tau_L={[round(x, 2) for x in model.tau_l.tolist()]}"
                 + f"  ({time.time() - t0:.1f}s)")
-        if val_loader is not None:
+        vl, better, m = None, False, None
+        if val_set is not None:
+            vl = validation_loss(model, criterion, val_set, cfg, device)
+            line += f"  |  val_loss={vl:.4f}" + (f" (enhancer on, lambda={float(model.enh_lambda):.2f})" if enh_on else "")
+        if val_loader is not None:                  # references exist: PSNR / SSIM are MONITORED (and used only if --select psnr)
             m = evaluate(model, val_loader, device)
             line += ("  |  PSNR(RGB) {psnr_rgb:.3f} SSIM(RGB) {ssim_rgb:.4f}  PSNR(Y) {psnr_y:.3f} SSIM(Y) {ssim_y:.4f}"
                      ).format(**m)
-            if m["psnr_rgb"] > best_psnr:
-                best_psnr = m["psnr_rgb"]
-                save_checkpoint(os.path.join(args.out_dir, "best.pth"), model, optimizer, epoch + 1,
-                                {"best_psnr": best_psnr, "metrics": m, "selected_on": "validation split"})
-                wrote_best = True
-                best_epoch = epoch + 1
-                if show_name:
-                    best_model = copy.deepcopy(model).eval()
-                line += "   <- best (validation)"
+        if args.select == "psnr" and m is not None:
+            better = m["psnr_rgb"] > best_psnr
+        elif args.select == "val_loss" and vl is not None:
+            # label-free: lowest validation loss. Epochs 61-90 (lambda changing) are not eligible; from epoch 91 the loss
+            # contains the enhancer terms, so the comparison starts again. Until then best.pth is the best decomposition-only epoch.
+            better = phase != 1 and vl < best_val
+        if m is not None:
+            best_psnr = max(best_psnr, m["psnr_rgb"])
+        if vl is not None and phase != 1:
+            best_val = min(best_val, vl)
+        if better:
+            save_checkpoint(os.path.join(args.out_dir, "best.pth"), model, optimizer, epoch + 1,
+                            {"val_loss": vl, "metrics": m,
+                             "selected_on": "label-free validation loss" if args.select == "val_loss" else "validation PSNR"})
+            wrote_best = True
+            best_epoch = epoch + 1
+            if show_name:
+                best_model = copy.deepcopy(model).eval()
+            line += "   <- best (validation)"
         print(line)
         with open(log_path, "a") as fh:
             fh.write(line + "\n")
-        save_checkpoint(os.path.join(args.out_dir, "last.pth"), model, optimizer, epoch + 1, {"best_psnr": best_psnr})
+        save_checkpoint(os.path.join(args.out_dir, "last.pth"), model, optimizer, epoch + 1, {"best_psnr": best_psnr, "best_val_loss": best_val})
         if show_name and (epoch + 1) % args.show_every == 0:
             rows = [(f"current model (epoch {epoch + 1})", model)]
             if best_model is not None:
-                rows.append((f"best-so-far on validation (epoch {best_epoch})", best_model))
+                rows.append((f"best-so-far ({'label-free val loss' if args.select == 'val_loss' else 'val PSNR'}, epoch {best_epoch})", best_model))
             show_panel(rows, val_set, show_name, args.out_dir, epoch + 1, device)
         if (epoch + 1) % args.save_every == 0:
             save_checkpoint(os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"), model, optimizer, epoch + 1)

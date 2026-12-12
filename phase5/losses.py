@@ -3,6 +3,8 @@
 Targets are always the ORIGINAL image I, never I + n. V1 = I + n1 and V2 = I + n2 are what the network sees.
 Weights are interim (v4 gives none); see config.py.
 """
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -114,6 +116,71 @@ def base_anchor_terms(out, target, he_target, cfg: Phase5Config):
     return il, ent, ls
 
 
+def _omegas(T: int, cfg: Phase5Config):
+    """Stage weights omega_k as in the S2UNet base code: omega_mid for k < T, omega_final for k = T."""
+    return [cfg.omega_final if k == T - 1 else cfg.omega_mid for k in range(T)]
+
+
+def white_patch_loss(out, target, cfg: Phase5Config):
+    """v5 D2: L_wp = sum_k omega_k mean( (AP(L_k^v) - AP(max_c I))^2 ), AP = average pooling (kernel 32, stride 16).
+    k = 1..T (the stages), I = the ORIGINAL image, L_k^v = illumination of stage k for view v.  [omega_k: the base-code
+    stage weights, assumed to be the omega_k of the v5 text]"""
+    ref = F.avg_pool2d(max_rgb(target), cfg.wp_kernel, cfg.wp_stride)
+    states = out["states"][1:]
+    loss = out["R"].new_zeros(())
+    for omega, (_, L_k) in zip(_omegas(len(states), cfg), states):
+        loss = loss + omega * torch.mean((F.avg_pool2d(L_k, cfg.wp_kernel, cfg.wp_stride) - ref) ** 2)
+    return loss
+
+
+def gaussian_blur(x: torch.Tensor, sigma: float) -> torch.Tensor:
+    """G_sigma * x, separable, kernel radius ceil(3 sigma), reflect padding. [kernel size and padding are not in v5]"""
+    r = int(math.ceil(3.0 * sigma))
+    t = torch.arange(-r, r + 1, device=x.device, dtype=x.dtype)
+    k = torch.exp(-(t ** 2) / (2.0 * sigma ** 2))
+    k = k / k.sum()
+    c = x.shape[1]
+    x = F.pad(x, (r, r, r, r), mode="reflect")
+    x = F.conv2d(x, k.view(1, 1, 1, -1).repeat(c, 1, 1, 1), groups=c)
+    return F.conv2d(x, k.view(1, 1, -1, 1).repeat(c, 1, 1, 1), groups=c)
+
+
+def chroma_loss(R_T: torch.Tensor, image: torch.Tensor, cfg: Phase5Config) -> torch.Tensor:
+    """v5 D8: L_chroma = sum_x m_c |rg(R_T^v) - rbar gbar(I)|_1 / (2 sum_x m_c), mean over the batch.
+      rg(R)        = (R_r, R_g) / (R_r + R_g + R_b + 1e-6)
+      rbar gbar(I) = (G*I_r, G*I_g) / (G*(I_r + I_g + I_b) + 1e-6)
+      m_c          = 1 where G*sum_c I > chroma_min_sum and |grad(G * Y709(I))| < chroma_max_grad
+    |grad| is taken as sqrt(dx^2 + dy^2) with forward differences, zero in the last row / column [not in v5].
+    An image whose mask is empty contributes 0."""
+    with torch.no_grad():
+        Ib = gaussian_blur(image, cfg.chroma_sigma)
+        s = Ib.sum(dim=1, keepdim=True)
+        target = Ib[:, :2] / (s + 1e-6)
+        Y = 0.2126 * image[:, 0:1] + 0.7152 * image[:, 1:2] + 0.0722 * image[:, 2:3]
+        Yb = gaussian_blur(Y, cfg.chroma_sigma)
+        dx = torch.zeros_like(Yb)
+        dy = torch.zeros_like(Yb)
+        dx[..., :, :-1] = Yb[..., :, 1:] - Yb[..., :, :-1]
+        dy[..., :-1, :] = Yb[..., 1:, :] - Yb[..., :-1, :]
+        grad = torch.sqrt(dx ** 2 + dy ** 2 + 1e-12)
+        m = ((s > cfg.chroma_min_sum) & (grad < cfg.chroma_max_grad)).float()
+    rg = R_T[:, :2] / (R_T.sum(dim=1, keepdim=True) + 1e-6)
+    per_image = (m * (rg - target).abs().sum(dim=1, keepdim=True)).sum(dim=(1, 2, 3)) / \
+        (2.0 * m.sum(dim=(1, 2, 3)).clamp(min=1.0))
+    return per_image.mean()
+
+
+def dark_area_tv(out, cfg: Phase5Config):
+    """v5 section 3.5 / D6: L_Rtv = sum_{k>=1} omega_k mean_{c,x}( wbar_c (|dx R_k,c| + |dy R_k,c|) ), with the noise weight
+    w_c = sqrt(a sg(R_c) sg(L) + b) / (sg(L) + 1e-4), a = 1/s, b = (1/255)^2/12, normalised by its per-image mean.
+    This is `noise_weight` (mode detached_per_channel) and `weighted_tv`, applied to every stage k = 1..T."""
+    states = out["states"][1:]
+    loss = out["R"].new_zeros(())
+    for omega, (R_k, L_k) in zip(_omegas(len(states), cfg), states):
+        loss = loss + omega * weighted_tv(R_k, noise_weight(R_k, L_k, cfg))
+    return loss
+
+
 class Phase5Loss(nn.Module):
     def __init__(self, cfg: Phase5Config):
         super().__init__()
@@ -138,6 +205,20 @@ class Phase5Loss(nn.Module):
         il, ent, ls = (0.5 * (base[0][i] + base[1][i]) for i in range(3))
         total = total + cfg.w_il * il + cfg.lambda_entropy * ent + cfg.lambda_ls * ls
         extra.update({"L_il": il.detach(), "L_ent": ent.detach(), "L_ls": ls.detach()})
+        v5 = {}
+        if cfg.w_wp > 0:
+            wp = 0.5 * sum(white_patch_loss(o, target, cfg) for o in (out1, out2))
+            total = total + cfg.w_wp * wp
+            v5["L_wp"] = wp.detach()
+        if cfg.w_chroma > 0:
+            ch = 0.5 * sum(chroma_loss(o["R"], target, cfg) for o in (out1, out2))
+            total = total + cfg.w_chroma * ch
+            v5["L_chroma"] = ch.detach()
+        if cfg.w_tvk > 0:
+            tvk = 0.5 * sum(dark_area_tv(o, cfg) for o in (out1, out2))
+            total = total + cfg.w_tvk * tvk
+            v5["L_Rtv"] = tvk.detach()
+        extra.update(v5)
         if out3 is not None and cfg.w_eq > 0:
             eq_R, eq_L, used = equivariance_loss(out1, out3, gain, cfg)
             total = total + cfg.w_eq * (eq_R + eq_L)

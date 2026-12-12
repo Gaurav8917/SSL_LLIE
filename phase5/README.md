@@ -70,3 +70,17 @@ python -m phase5.tests.test_phase5
 Differences from the earlier `ablation/` runs, on purpose: 435 training images (50 held out), `best.pth` is chosen on the
 validation split and not on eval15 (an old best.pth in the same folder is never used), the progress picture shows the current model (also saved in `<run>/panels/`), and an
 existing `train_log.txt` is moved aside instead of being appended to.
+
+## v5 loss terms (added after fea338f)
+
+Formulas are from the v5 plan, as given by the user. `--loss_set v5` is the default; `--loss_set s2unet_anchors` gives the old weights.
+
+| term | weight | code |
+|---|---|---|
+| White-patch anchor: sum_k omega_k mean((AP(L_k) - AP(maxRGB(I)))^2), AP kernel 32 stride 16 | 1.0 | `white_patch_loss` |
+| Chroma anchor on final R_T vs blurred original, masked, per-image normalised | 0.1 | `chroma_loss` |
+| Dark-area denoising TV on R_k, stages k >= 1, weight sqrt(a sg(R) sg(L) + b)/(sg(L)+1e-4) | 0.05 | `dark_area_tv` |
+
+Interim (not in the v5 text, my choices): omega_k = 0.3 for k < T and 1.0 for k = T (S2UNet base values); Gaussian kernel radius ceil(3 sigma) with reflect padding; gradient magnitude by forward differences; an image with an empty chroma mask gives 0; both views averaged. The chroma mask thresholds (0.05 and 0.02) are plan defaults still to be confirmed.
+Assumption: in the v5 set, L_il, the entropy anchor and the final-R TV are OFF (v5 lists the white-patch anchor and the multi-stage TV instead). L_s keeps weight 0.1.
+Not tested on LOL/GPU yet. Only 17 unit tests and a CPU smoke run.

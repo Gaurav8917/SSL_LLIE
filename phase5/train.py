@@ -18,7 +18,7 @@ from . import _BASE  # noqa: F401
 from s2unet.dataset import PairedTestDataset  # noqa: E402
 from s2unet.utils import AverageMeter, count_parameters, psnr, save_checkpoint, set_seed, ssim  # noqa: E402
 
-from .config import Phase5Config
+from .config import PRESETS, Phase5Config
 from .data import NamedLowDataset, NamedPairDataset, make_split, save_split
 from .losses import Phase5Loss, make_gain_view, make_views
 from .model import Phase5Net
@@ -48,10 +48,14 @@ def parse_args():
     d = Phase5Config()
     for name in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps", "tau_init", "clean_view_prob",
                  "w_rec", "w_cons", "w_tv", "w_pen", "num_stages", "tv_weight", "tv_kappa", "w_eq", "gain_min", "gain_grid",
-                 "w_il", "lambda_entropy", "lambda_ls", "theta", "projection"):
-        p.add_argument(f"--{name}", type=type(getattr(d, name)), default=getattr(d, name),
+                 "w_il", "lambda_entropy", "lambda_ls", "theta", "projection",
+                 "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride"):
+        p.add_argument(f"--{name}", type=type(getattr(d, name)),
+                       default=(None if name in PRESETS["v5"] else getattr(d, name)),
                        choices=(["detached_per_channel", "uniform", "one_minus_L", "unit_reflectance"]
                                 if name == "tv_weight" else (["interim_maxrgb", "three_filter"] if name == "init" else (["hard", "straight_through"] if name == "projection" else None))))
+    p.add_argument("--loss_set", choices=sorted(PRESETS), default="v5",
+                   help="v5 = v5 plan losses (default); s2unet_anchors = the previous default; flags given explicitly always win")
     p.add_argument("--no_rec_all_states", action="store_true", help="reconstruction at the last stage only")
     return p.parse_args()
 
@@ -107,10 +111,14 @@ def show_panel(models, dataset, name, out_dir, epoch, device):
 
 def main():
     args = parse_args()
-    cfg = Phase5Config(**{k: getattr(args, k) for k in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps",
+    for k, v in PRESETS[args.loss_set].items():       # weights not given on the command line come from the loss set
+        if getattr(args, k) is None:
+            setattr(args, k, v)
+    cfg = Phase5Config(loss_set=args.loss_set, **{k: getattr(args, k) for k in ("init", "eps_L", "r_max", "d_L", "d_R", "damping_eps",
                                                          "tau_init", "clean_view_prob", "w_rec", "w_cons", "w_tv",
                                                          "w_pen", "num_stages", "tv_weight", "tv_kappa", "w_eq", "gain_min", "gain_grid",
-                 "w_il", "lambda_entropy", "lambda_ls", "theta", "projection")})
+                 "w_il", "lambda_entropy", "lambda_ls", "theta", "projection",
+                 "w_wp", "w_chroma", "w_tvk", "chroma_sigma", "chroma_min_sum", "chroma_max_grad", "wp_kernel", "wp_stride")})
     cfg.rec_all_states = not args.no_rec_all_states
     set_seed(args.seed)
     device = torch.device(args.device)
@@ -140,6 +148,7 @@ def main():
     print(f"Start             : {cfg.init}  (interim)  eps_L={cfg.eps_L} R_max={cfg.r_max} d_L={cfg.d_L} d_R={cfg.d_R}")
     print(f"Damped updates    : eps={cfg.damping_eps}, tau init {cfg.tau_init}, stages T={cfg.num_stages}")
     print(f"Loss weights      : rec={cfg.w_rec} cons={cfg.w_cons} tv={cfg.w_tv} pen={cfg.w_pen} (interim); TV weight: {cfg.tv_weight}")
+    print(f"Loss set          : {cfg.loss_set} | w_wp={cfg.w_wp} w_chroma={cfg.w_chroma} w_tvk={cfg.w_tvk}")
     print(f"Anchors (S2UNet)  : w_il={cfg.w_il} lambda_entropy={cfg.lambda_entropy} lambda_ls={cfg.lambda_ls} theta={cfg.theta} | projection={cfg.projection} | w_eq={cfg.w_eq}")
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase5": cfg.to_dict(), "args": vars(args)}, fh, indent=2)

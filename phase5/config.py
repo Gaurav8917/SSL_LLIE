@@ -40,18 +40,28 @@ class Phase5Config:
     # ---- loss weights: v4 gives none
     w_rec: float = 1.0                  # [interim]
     w_cons: float = 1.0                 # [interim]
-    w_tv: float = 0.1                   # [interim]
+    w_tv: float = 0.0                   # [interim] TV on the final R only (v4 form). 0 in the v5 loss set, where L_Rtv below replaces it
     w_pen: float = 0.1                  # [interim] penalty on R above 1 (v4 decision 2); its form is not given
     # ---- anchor terms taken from the S2UNet base code (basepaper/s2unet/losses.py, Eq. 14-17), values from basepaper/config.py.
     #      v4 does not mention them; they are what keeps the R/L brightness split fixed (without them the loss only asks R*L = I).
     #      Set a weight to 0 to switch a term off.
-    w_il: float = 0.01                  # [base] mu, L_il Eq. 17: final L close to max-RGB of the original image
-    lambda_entropy: float = 0.15        # [base] lambda_1, Eq. 15: max channel of R close to histogram-equalised max-RGB
+    w_il: float = 0.0                   # [base, 0.01 in preset s2unet_anchors; off in v5 where the white-patch anchor replaces it] mu, L_il Eq. 17: final L close to max-RGB of the original image
+    lambda_entropy: float = 0.0         # [base, 0.15 in preset s2unet_anchors; off in v5 (not in the v5 loss list)] lambda_1, Eq. 15: max channel of R close to histogram-equalised max-RGB
     lambda_ls: float = 0.1              # [base] lambda_3, Eq. 16: edge-aware smoothness of L
     theta: float = 0.1                  # [base] theta of Eq. 16
     he_bins: int = 256                  # [base]
     omega_mid: float = 0.3              # [base] omega_k for k < T
     omega_final: float = 1.0            # [base] omega_k for k = T
+    # ---- v5 plan terms (formulas given by the user from the v5 plan; weights from the same message)
+    w_wp: float = 1.0                   # [v5] D2 white-patch anchor weight
+    wp_kernel: int = 32                 # [v5] average pooling kernel
+    wp_stride: int = 16                 # [v5] average pooling stride
+    w_chroma: float = 0.1               # [v5] D8 chroma anchor weight
+    chroma_sigma: float = 2.0           # [v5] Gaussian blur sigma G_sigma
+    chroma_min_sum: float = 0.05        # [v5 plan default, to be confirmed] mask: blurred sum of channels above this
+    chroma_max_grad: float = 0.02       # [v5 plan default, to be confirmed] mask: gradient magnitude of blurred Y709 below this
+    w_tvk: float = 0.05                 # [v5] section 3.5 / D6: dark-area denoising weight (L_Rtv, all stages k >= 1)
+    loss_set: str = "v5"                # which preset the weights came from (record only; see PRESETS)
     # ---- gain view / equivariance (v4 section 6). The loss formulas are v4; G and the mask m_eq are in v3 (not available)
     w_eq: float = 0.0                   # [interim] weight of the gain-view loss; 0 = off (default: G and m_eq are not in v4, untested)
     gain_min: float = 0.3               # [interim] G(x) in [gain_min, 1]: darkening only (v4 decision 4)
@@ -59,5 +69,20 @@ class Phase5Config:
     eq_min_valid: float = 0.05          # [v4] images with fewer than 5% valid pixels are skipped for this loss
     rec_all_states: bool = True         # [interim] reconstruction at the start and after every stage (as S2UNet)
 
+    @classmethod
+    def from_preset(cls, name: str, **overrides):
+        """Config with the loss weights of a named loss set; `overrides` win over the preset."""
+        kw = dict(PRESETS[name])
+        kw.update(overrides)
+        return cls(loss_set=name, **kw)
+
     def to_dict(self):
         return asdict(self)
+
+
+# Loss sets. "v5": reconstruction, two-view consistency, L smoothness (S2UNet Eq. 16), white-patch anchor, chroma anchor,
+# dark-area denoising TV over all stages. "s2unet_anchors": the previous default (fea338f): final-R TV, L_il, entropy anchor.
+PRESETS = {
+    "v5": dict(w_wp=1.0, w_chroma=0.1, w_tvk=0.05, w_tv=0.0, w_il=0.0, lambda_entropy=0.0),
+    "s2unet_anchors": dict(w_wp=0.0, w_chroma=0.0, w_tvk=0.0, w_tv=0.1, w_il=0.01, lambda_entropy=0.15),
+}

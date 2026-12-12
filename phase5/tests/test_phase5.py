@@ -5,7 +5,7 @@ from phase5.config import Phase5Config
 from phase5.init_decomp import analytic_start
 from phase5.losses import Phase5Loss, make_views, noise_weight, weighted_tv
 from phase5.model import Phase5Net, project
-from phase5.losses import base_anchor_terms
+from phase5.losses import base_anchor_terms, chroma_loss, dark_area_tv, gaussian_blur, white_patch_loss
 
 torch.manual_seed(0)
 CFG = Phase5Config()
@@ -151,25 +151,84 @@ def test_projection_forward_exact_on_random():
 
 def test_base_anchor_terms_match_s2unet_code():
     """The anchor terms must equal what basepaper/s2unet/losses.py computes (same helpers, same weights)."""
+    BASE = Phase5Config.from_preset("s2unet_anchors")
     from config import get_config                       # basepaper/config.py (basepaper is first on sys.path)
     from s2unet.losses import S2UNetLoss
     base_cfg = get_config()
     c = base_cfg.loss
-    assert (CFG.w_il, CFG.lambda_entropy, CFG.lambda_ls, CFG.theta, CFG.he_bins, CFG.omega_mid, CFG.omega_final) == \
+    assert (BASE.w_il, BASE.lambda_entropy, BASE.lambda_ls, BASE.theta, BASE.he_bins, BASE.omega_mid, BASE.omega_final) == \
         (c.mu, c.lambda1, c.lambda3, c.theta, c.he_bins, c.omega_intermediate, c.omega_final), "weights differ from basepaper"
     I = torch.rand(2, 3, 16, 16) ** 2
-    net = Phase5Net(CFG)
+    net = Phase5Net(BASE)
     with torch.no_grad():
         out = net(I + 0.01 * torch.randn_like(I))
-        he = __import__("s2unet.losses", fromlist=["x"]).histogram_equalize(I.amax(1, keepdim=True), CFG.he_bins)
-        il, ent, ls = base_anchor_terms(out, I, he, CFG)
+        he = __import__("s2unet.losses", fromlist=["x"]).histogram_equalize(I.amax(1, keepdim=True), BASE.he_bins)
+        il, ent, ls = base_anchor_terms(out, I, he, BASE)
         stages = out["states"][1:]
         ref = S2UNetLoss(base_cfg).uf_loss({"i_l": I, "i_n": I, "r_stages": [r for r, _ in stages],
                                             "l_l_stages": [l for _, l in stages], "l_n_stages": [l for _, l in stages]})
     # the base code sums the two images (here identical), so L_il and L_s are doubled; L_Rm contains lambda_1
     assert torch.allclose(2 * il, ref["L_il"], atol=1e-6)
-    assert torch.allclose(CFG.lambda_entropy * ent, ref["L_Rm"], atol=1e-6)
-    assert torch.allclose(2 * CFG.lambda_ls * ls, ref["L_s"], atol=1e-6)
+    assert torch.allclose(BASE.lambda_entropy * ent, ref["L_Rm"], atol=1e-6)
+    assert torch.allclose(2 * BASE.lambda_ls * ls, ref["L_s"], atol=1e-6)
+
+
+def _fake_out(L_list, R_list):
+    states = list(zip(R_list, L_list))
+    return {"R": R_list[-1], "L": L_list[-1], "states": states}
+
+
+def test_white_patch_loss_value():
+    from s2unet.losses import max_rgb
+    I = torch.rand(2, 3, 64, 64) ** 2
+    ref = max_rgb(I)
+    R = [torch.ones_like(I)] * 4
+    zero = white_patch_loss(_fake_out([ref] * 4, R), I, CFG)
+    assert zero.item() < 1e-12, zero.item()
+    off = white_patch_loss(_fake_out([ref + 0.1] * 4, R), I, CFG)       # every stage off by 0.1: sum_k omega_k * 0.01
+    assert abs(off.item() - (0.3 + 0.3 + 1.0) * 0.01) < 1e-6, off.item()   # start state (k = 0) is not used
+
+
+def test_chroma_loss_value_and_mask():
+    I = torch.zeros(1, 3, 32, 32)
+    I[:, 0], I[:, 1], I[:, 2] = 0.2, 0.1, 0.05                         # flat colour: mask is 1 everywhere
+    assert chroma_loss(I * 1.5, I, CFG).item() < 1e-5                   # brightness change does not matter
+    swapped = I[:, [2, 1, 0]]                                           # (0.05, 0.1, 0.2) / 0.35 against (0.2, 0.1) / 0.35
+    expect = (abs(0.05 / 0.35 - 0.2 / 0.35) + 0.0) / 2.0
+    assert abs(chroma_loss(swapped, I, CFG).item() - expect) < 1e-4
+    dark = torch.full((1, 3, 32, 32), 0.01)                             # blurred sum 0.03 < 0.05: mask 0, loss 0
+    assert chroma_loss(swapped * 0.1, dark, CFG).item() == 0.0
+    edge = torch.zeros(1, 3, 32, 32)
+    edge[..., :16] = 0.8
+    edge[..., 16:] = 0.05                                               # strong edge: masked out near the edge only
+    assert chroma_loss(edge[:, [2, 1, 0]], edge, CFG).item() >= 0.0
+    k = gaussian_blur(torch.ones(1, 1, 20, 20), 2.0)
+    assert torch.allclose(k, torch.ones_like(k), atol=1e-5), "blur must keep a constant image constant"
+
+
+def test_dark_area_tv_matches_stage_sum():
+    R = [torch.rand(2, 3, 16, 16) for _ in range(4)]
+    L = [torch.rand(2, 1, 16, 16) * 0.9 + 0.05 for _ in range(4)]
+    out = _fake_out(L, R)
+    ref = sum(w * weighted_tv(R[k], noise_weight(R[k], L[k], CFG)) for k, w in zip((1, 2, 3), (0.3, 0.3, 1.0)))
+    assert torch.allclose(dark_area_tv(out, CFG), ref, atol=1e-7)
+    flat = _fake_out(L, [torch.full((2, 3, 16, 16), 0.5)] * 4)
+    assert dark_area_tv(flat, CFG).item() == 0.0
+
+
+def test_v5_loss_set_and_gradients():
+    cfg = Phase5Config.from_preset("v5")
+    assert (cfg.w_wp, cfg.w_chroma, cfg.w_tvk, cfg.w_tv, cfg.w_il, cfg.lambda_entropy) == (1.0, 0.1, 0.05, 0.0, 0.0, 0.0)
+    old = Phase5Config.from_preset("s2unet_anchors")
+    assert (old.w_wp, old.w_chroma, old.w_tvk, old.w_tv, old.w_il, old.lambda_entropy) == (0.0, 0.0, 0.0, 0.1, 0.01, 0.15)
+    net, crit = Phase5Net(cfg), Phase5Loss(cfg)
+    I = torch.rand(2, 3, 64, 64) ** 2
+    v1, v2 = make_views(I, cfg)
+    terms = crit(net(v1), net(v2), I)
+    for key in ("L_wp", "L_chroma", "L_Rtv"):
+        assert key in terms and torch.isfinite(terms[key]), key
+    terms["L_total"].backward()
+    assert all(torch.isfinite(p.grad).all() for p in net.parameters() if p.grad is not None)
 
 
 if __name__ == "__main__":

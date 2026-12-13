@@ -42,6 +42,8 @@ def main():
     model.load_state_dict(torch.load(a.checkpoint, map_location=dev)["model"])
     model.eval()
     s = dict.fromkeys(("n", "nM", "gs_M", "gR_M", "gref_M", "lossR", "lossref", "gs_out", "gR_out", "gref_out"), 0.0)
+    edges = [(0.5, 1.0), (0.25, 0.5), (0.125, 0.25), (0.0, 0.125)]       # bands of g(Y_start) as fractions of tau, fixed in advance (powers of 2)
+    band = [dict.fromkeys(("n", "gs", "gR", "gref"), 0.0) for _ in edges]
     with torch.no_grad():
         for batch in DataLoader(PairedTestDataset(a.low_dir, a.high_dir, size=a.size or None), batch_size=1):
             low, high = batch["low"].to(dev), batch["high"].to(dev)
@@ -50,6 +52,12 @@ def main():
             Ys, Y, Yr = luma_bt601(out["R_start"]), luma_bt601(out["R"].clamp(0, 1)), luma_bt601(high)
             for (ds, t), (dR, _), (dr, _) in zip(_pairs(Ys, tau), _pairs(Y, tau), _pairs(Yr, tau)):
                 M = (ds > t).float()
+                for b, (lo, hi) in zip(band, edges):
+                    B = ((ds >= lo * t) & (ds < hi * t)).float()
+                    b["n"] += B.sum().item()
+                    b["gs"] += (ds * B).sum().item()
+                    b["gR"] += (dR * B).sum().item()
+                    b["gref"] += (dr * B).sum().item()
                 s["n"] += ds.numel()
                 s["nM"] += M.sum().item()
                 s["gs_M"] += (ds * M).sum().item()
@@ -67,6 +75,10 @@ def main():
     print(f"Option A term (mean over ALL pixels):  R_start {0.0:.5f} (exactly 0 by definition) | R {s['lossR'] / n:.5f} | reference {s['lossref'] / n:.5f}")
     no = max(n - s["nM"], 1.0)
     print(f"OUTSIDE M, mean luma gradient:  R_start {s['gs_out'] / no:.4f} | R {s['gR_out'] / no:.4f} | reference {s['gref_out'] / no:.4f}")
+    print("BELOW tau, bands of the R_start luma gradient (fractions of tau):  share of pixels | mean gradient R_start, R, reference | kept R/R_start, reference/R_start")
+    for b, (lo, hi) in zip(band, edges):
+        m = max(b["n"], 1.0)
+        print(f"  {lo:5.3f} - {hi:5.3f} tau: {b['n'] / n * 100:6.2f} % | {b['gs'] / m:.4f} {b['gR'] / m:.4f} {b['gref'] / m:.4f} | {b['gR'] / max(b['gs'], 1e-12):.3f} {b['gref'] / max(b['gs'], 1e-12):.3f}")
     print("Note: the reference has its own exposure, so its gradients are on another scale than R's; read it as a rough guide only.")
 
 

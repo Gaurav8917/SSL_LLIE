@@ -98,7 +98,7 @@ epochs then shows a TRAINING image (`--show_image NAME`, default the first train
 The base code trains 120 epochs, batch 16, images resized to 256x256, no augmentation (basepaper/README.md, config.py).
 
 ## Watching a test set during training (`--test_low_dir`, `--test_high_dir`, `--test_size`)
-With these given, every `--show_every` epochs the whole test set (e.g. eval15, `--test_size 0` = native size, as the base `evaluate.py`) is scored and printed as
-`[test monitor] epoch N: ...` (also appended to `test_monitor.txt`), and the panel prints PSNR/SSIM of the panel image itself (`this image: ...`, at the size the model sees:
+With these given, every epoch the whole test set (e.g. eval15, `--test_size 0` = native size, as the base `evaluate.py`) is scored and added to the epoch line as
+`| TEST(native) PSNR(RGB) .. SSIM(RGB) .. PSNR(Y) .. SSIM(Y) ..` (also in train_log.txt), and every `--show_every` epochs the panel prints PSNR/SSIM of the panel image itself (`this image: ...`, at the size the model sees:
 256x256 in the resize recipe). Display only: nothing is chosen from these numbers; with `--val_count 0` the model that counts is the last epoch.
 `--show_low_dir/--show_high_dir/--show_image` put one image of another folder (e.g. eval15 `778.png`) into the panel.

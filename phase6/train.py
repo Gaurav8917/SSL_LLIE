@@ -221,6 +221,10 @@ def main():
             m = evaluate(model, val_loader, device)
             best_psnr = max(best_psnr, m["psnr_rgb"])
             line += "  |  PSNR(RGB) {psnr_rgb:.3f} SSIM(RGB) {ssim_rgb:.4f}  PSNR(Y) {psnr_y:.3f} SSIM(Y) {ssim_y:.4f}".format(**m)
+        if monitor is not None:                                           # test-set numbers on the epoch line (display only; nothing is chosen from them)
+            mt = evaluate(model, monitor, device)
+            line += "  |  TEST({}) PSNR(RGB) {psnr_rgb:.3f} SSIM(RGB) {ssim_rgb:.4f}  PSNR(Y) {psnr_y:.3f} SSIM(Y) {ssim_y:.4f}".format(
+                "native" if not args.test_size else args.test_size, **mt)
         if better:
             save_checkpoint(os.path.join(args.out_dir, "best.pth"), model, optimizer, epoch + 1,
                             {"val_loss": vl, "metrics": m, "selected_on": "label-free validation loss"})
@@ -237,13 +241,6 @@ def main():
             if best_model is not None:
                 rows.append((f"best-so-far by validation loss (epoch {best_epoch})", best_model))
             show_panel(rows, show_set, show_name, args.out_dir, epoch + 1, device)
-        if monitor is not None and (epoch + 1) % args.show_every == 0:
-            mt = evaluate(model, monitor, device)
-            mline = ("[test monitor] epoch {:3d}: all {} images, size {}: PSNR(RGB) {psnr_rgb:.3f} SSIM(RGB) {ssim_rgb:.4f}  PSNR(Y) {psnr_y:.3f} SSIM(Y) {ssim_y:.4f}"
-                     "   (display only; the final model is the last epoch)").format(epoch + 1, len(monitor), args.test_size or "native", **mt)
-            print(mline)
-            with open(os.path.join(args.out_dir, "test_monitor.txt"), "a") as fh:
-                fh.write(mline + "\n")
         if (epoch + 1) % args.save_every == 0:
             save_checkpoint(os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"), model, optimizer, epoch + 1)
 

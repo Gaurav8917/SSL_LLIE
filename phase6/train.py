@@ -47,6 +47,9 @@ def parse_args():
     p.add_argument("--show_every", type=int, default=10)
     p.add_argument("--save_every", type=int, default=10)
     p.add_argument("--show_image", default=None)
+    p.add_argument("--show_low_dir", default=None, help="folder of the panel image (e.g. eval15/low); needs --show_high_dir and --show_image. Only for LOOKING at one image: "
+                                                       "nothing is selected or tuned from it")
+    p.add_argument("--show_high_dir", default=None)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--crop_mode", choices=["resize", "random_crop"], default="resize",
                    help="resize: whole image resized to patch_size x patch_size (base-code behaviour, as in Phase 5). "
@@ -149,6 +152,12 @@ def main():
         print("NOTE: no --train_high_dir, so no PSNR is shown. best.pth is still chosen label-free.")
     show_name = args.show_image or (val_names[0] if val_names else (train_names[0] if train_names else None))
     show_set = val_set
+    if args.show_low_dir or args.show_high_dir:                          # the panel image comes from another folder (e.g. one image of eval15)
+        if not (args.show_low_dir and args.show_high_dir and args.show_image):
+            raise ValueError("--show_low_dir, --show_high_dir and --show_image must be given together")
+        show_set = (NativeDataset(args.show_low_dir, [show_name], args.show_high_dir) if native
+                    else NamedPairDataset(args.show_low_dir, args.show_high_dir, [show_name], args.patch_size))
+        print(f"NOTE: the panel shows {show_name} from {args.show_low_dir} (display only; no number or choice is taken from it).")
     if show_set is None and show_name and args.train_high_dir:          # no validation split (val_count 0): the panel shows a TRAINING image, with its reference
         show_set = (NativeDataset(args.train_dir, [show_name], args.train_high_dir) if native
                     else NamedPairDataset(args.train_dir, args.train_high_dir, [show_name], args.patch_size))

@@ -200,3 +200,10 @@ L7 = mean | R(I') - R(I).detach() |. Weight (rule fixed in advance, same form as
 fixed seed; (synthetic smoke run printed w7 = 0.47; real value is printed by train.py). Cost: two forward passes per step. Validation loss uses a fixed noise seed.
 Gate (before the run): ONE seed-42 run, same recipe as the edge-keep run (+ `--consist true`), scored with `eval_official --out_exposure hold`; keep only if PSNR >= +0.10 dB and SSIM >= +0.005
 over 20.0997 / 0.7664 (edge keep + hold, seed 42). Not verified: everything on real data. The sign of the effect on our architecture is unknown; S2UNet's ablation is on its own network.
+
+### Loss 7 result (seed 42, 2026-12-13): FAILED the gate and the run was unstable
+`--consist true`, signal noise, w7 = 0.4539 (rule). Authors' protocol with hold: 16.7752 / 0.6755 vs 20.0997 / 0.7664 without L7 (-3.32 dB, -0.091 SSIM). Not kept.
+Log: normal to epoch 5 (eval15 18.99 / 0.670), then PSNR(RGB) fell to 11.0 at epoch 6 (L_total x3), partly recovered, and oscillated between about 12 and 17 dB until the end.
+L2 (anchor) rose from epoch 3 on and ended at 0.080 (baseline 0.009); L7 fell 0.0203 -> 0.0098. Hypothesis "the noisy start is brighter, so L7 fights the anchor" was TESTED (`diag_consist_bias`, 32 training images)
+and NOT supported: F ratio noisy/clean 1.002 (signal) / 1.005 (gauss), luma of R_start 0.996 / 0.999; sigma_hat is only 0.0022 on average. The cause of the instability is unknown.
+One seed, one design: this does not show that noise consistency cannot help, only that this version, on this recipe (lr 3e-3), does not train stably.

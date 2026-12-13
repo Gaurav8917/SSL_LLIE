@@ -44,16 +44,28 @@ def main():
     s = dict.fromkeys(("n", "nM", "gs_M", "gR_M", "gref_M", "lossR", "lossref", "gs_out", "gR_out", "gref_out"), 0.0)
     edges = [(0.5, 1.0), (0.25, 0.5), (0.125, 0.25), (0.0, 0.125)]       # bands of g(Y_start) as fractions of tau, fixed in advance (powers of 2)
     band = [dict.fromkeys(("n", "gs", "gR", "gref"), 0.0) for _ in edges]
+    nband = [dict.fromkeys(("n", "gs", "gR", "gref"), 0.0) for _ in edges]   # same bands, gradients divided by the mean luma of their own image
+    nin = dict.fromkeys(("gs", "gR", "gref"), 0.0)                              # same, inside M
+    lum = dict.fromkeys(("s", "R", "ref", "imgs"), 0.0)
     with torch.no_grad():
         for batch in DataLoader(PairedTestDataset(a.low_dir, a.high_dir, size=a.size or None), batch_size=1):
             low, high = batch["low"].to(dev), batch["high"].to(dev)
             out = model(low)
             tau = _amplified_noise_scale(cfg, out)
             Ys, Y, Yr = luma_bt601(out["R_start"]), luma_bt601(out["R"].clamp(0, 1)), luma_bt601(high)
+            ms, mR, mr = Ys.mean().item(), Y.mean().item(), Yr.mean().item()
+            lum["s"] += ms; lum["R"] += mR; lum["ref"] += mr; lum["imgs"] += 1
             for (ds, t), (dR, _), (dr, _) in zip(_pairs(Ys, tau), _pairs(Y, tau), _pairs(Yr, tau)):
                 M = (ds > t).float()
-                for b, (lo, hi) in zip(band, edges):
+                nin["gs"] += (ds * M).sum().item() / ms
+                nin["gR"] += (dR * M).sum().item() / mR
+                nin["gref"] += (dr * M).sum().item() / mr
+                for b, nb, (lo, hi) in zip(band, nband, edges):
                     B = ((ds >= lo * t) & (ds < hi * t)).float()
+                    nb["n"] += B.sum().item()
+                    nb["gs"] += (ds * B).sum().item() / ms
+                    nb["gR"] += (dR * B).sum().item() / mR
+                    nb["gref"] += (dr * B).sum().item() / mr
                     b["n"] += B.sum().item()
                     b["gs"] += (ds * B).sum().item()
                     b["gR"] += (dR * B).sum().item()
@@ -79,6 +91,13 @@ def main():
     for b, (lo, hi) in zip(band, edges):
         m = max(b["n"], 1.0)
         print(f"  {lo:5.3f} - {hi:5.3f} tau: {b['n'] / n * 100:6.2f} % | {b['gs'] / m:.4f} {b['gR'] / m:.4f} {b['gref'] / m:.4f} | {b['gR'] / max(b['gs'], 1e-12):.3f} {b['gref'] / max(b['gs'], 1e-12):.3f}")
+    k = max(lum["imgs"], 1.0)
+    print(f"EXPOSURE: mean luma over the images:  R_start {lum['s'] / k:.4f} | R {lum['R'] / k:.4f} | reference {lum['ref'] / k:.4f}")
+    print("SAME TABLE, every gradient divided by the mean luma of its own image (removes the exposure difference); mean normalised gradient | ratio R/reference:")
+    print(f"  inside M:  R_start {nin['gs'] / nM:.4f}  R {nin['gR'] / nM:.4f}  reference {nin['gref'] / nM:.4f} | R/reference {nin['gR'] / max(nin['gref'], 1e-12):.3f}")
+    for nb, (lo, hi) in zip(nband, edges):
+        m = max(nb["n"], 1.0)
+        print(f"  {lo:5.3f} - {hi:5.3f} tau:  R_start {nb['gs'] / m:.4f}  R {nb['gR'] / m:.4f}  reference {nb['gref'] / m:.4f} | R/reference {nb['gR'] / max(nb['gref'], 1e-12):.3f}")
     print("Note: the reference has its own exposure, so its gradients are on another scale than R's; read it as a rough guide only.")
 
 

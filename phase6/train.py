@@ -117,8 +117,17 @@ def show_panel(models, dataset, name, out_dir, epoch, device):
     img.save(os.path.join(out_dir, "panels", f"epoch_{epoch:03d}.png"))
     print(f"[show] {name}: epoch {epoch}. Columns: input | R (enhanced output) | L | R_start (before the network)"
           + (" | reference" if "high" in item else ""))
-    for i, (label, _) in enumerate(models):
-        print(f"       row {i + 1}: {label}")
+    for i, (label, mdl) in enumerate(models):
+        line = f"       row {i + 1}: {label}"
+        if "high" in item:                                   # numbers of THIS image only (model.enhance, i.e. with the output steps of the config)
+            was = mdl.training
+            mdl.eval()
+            enh = mdl.enhance(low)[0]
+            mdl.train(was)
+            hi = item["high"].to(device)
+            line += "  |  this image: PSNR(RGB) {:.3f} SSIM(RGB) {:.4f}  PSNR(Y) {:.3f} SSIM(Y) {:.4f}".format(
+                psnr(enh, hi, "rgb"), ssim(enh, hi, "rgb"), psnr(enh, hi, "y"), ssim(enh, hi, "y"))
+        print(line)
     try:
         from IPython.display import display
         display(img)
@@ -185,6 +194,9 @@ def main():
     if os.path.exists(log_path):
         os.replace(log_path, log_path.replace(".txt", f".old_{int(time.time())}.txt"))
 
+    monitor = None
+    if args.test_low_dir and args.test_high_dir:                          # watch the test set (e.g. eval15) every show_every epochs; nothing is chosen from it
+        monitor = DataLoader(PairedTestDataset(args.test_low_dir, args.test_high_dir, size=args.test_size or None), batch_size=1)
     best_val, best_psnr, best_epoch, best_model, wrote_best = float("inf"), -1.0, 0, None, False
     for epoch in range(args.epochs):
         t0, meters = time.time(), {}
@@ -225,6 +237,13 @@ def main():
             if best_model is not None:
                 rows.append((f"best-so-far by validation loss (epoch {best_epoch})", best_model))
             show_panel(rows, show_set, show_name, args.out_dir, epoch + 1, device)
+        if monitor is not None and (epoch + 1) % args.show_every == 0:
+            mt = evaluate(model, monitor, device)
+            mline = ("[test monitor] epoch {:3d}: all {} images, size {}: PSNR(RGB) {psnr_rgb:.3f} SSIM(RGB) {ssim_rgb:.4f}  PSNR(Y) {psnr_y:.3f} SSIM(Y) {ssim_y:.4f}"
+                     "   (display only; the final model is the last epoch)").format(epoch + 1, len(monitor), args.test_size or "native", **mt)
+            print(mline)
+            with open(os.path.join(args.out_dir, "test_monitor.txt"), "a") as fh:
+                fh.write(mline + "\n")
         if (epoch + 1) % args.save_every == 0:
             save_checkpoint(os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"), model, optimizer, epoch + 1)
 

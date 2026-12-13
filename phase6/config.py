@@ -1,0 +1,37 @@
+"""Settings of Phase 6. Every value is marked: [agreed] = decided with the user in the design discussion,
+[base] = taken from the verified S2UNet base code, [interim] = a placeholder that has NOT been tuned or verified."""
+from dataclasses import asdict, dataclass
+from typing import Optional
+
+
+@dataclass
+class Phase6Config:
+    # --- start state (steps 2-7) ---
+    eps_div: float = 1e-4        # [agreed: "small epsilon"; value is mine] floor in the divisions I / L0 and L0 / F
+    sigma_k: float = 4.0         # [agreed] bilateral range width sigma_r = sigma_k * sigma_hat
+    sigma_r_min: float = 1e-4    # [numerical only] floor so sigma_r is never 0 (exp(-d^2 / 0)); not a design value
+    bil_radius: int = 4          # [interim, from phase5 config] bilateral window radius
+    bil_sigma_s: float = 2.0     # [interim, from phase5 config] bilateral spatial width
+    he_bins: int = 256           # [base] histogram equalisation bins
+    # --- network 7b (small U-Net with residual blocks, from scratch) ---
+    base_ch: int = 12            # [agreed 7b]
+    levels: int = 3              # [agreed 7b]
+    res_per_level: int = 1       # [agreed 7b]
+    res_bottleneck: int = 1      # [agreed 7b]
+    slope: float = 0.1           # [interim] LeakyReLU slope
+    # --- losses (8a for 1-3, 8b for 4) ---
+    w1: float = 1.0              # [base] reconstruction
+    w2: float = 0.15             # [base lambda_1] anchor
+    w3: float = 0.1              # [base lambda_3] L smoothness
+    theta: float = 0.1           # [base] edge weight exp(-theta |grad R|) inside Loss 3
+    w3_mean_k: int = 5           # [interim] mean filter on R before its gradient in Loss 3 (same size as Loss 4's)
+    detach_w3: bool = True       # [interim, user did not answer] the Loss 3 weight carries no gradient into R
+    tv_mean_k: int = 5           # [interim, Version B] Loss 4
+    tv_norm_k: int = 7           # [interim, Version B] Loss 4
+    tv_xexp_lambda: float = 2.0  # [interim, Version B] Loss 4
+    w4: Optional[float] = None   # [8b] None = calculated once from the start-state gradients, then fixed
+    balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state
+    balance_images: int = 32     # [interim] number of training images used for that calculation
+
+    def to_dict(self):
+        return asdict(self)

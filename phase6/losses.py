@@ -1,0 +1,52 @@
+"""The four losses of Phase 6 (all means, so they do not depend on the image size).
+
+L1  reconstruction   mean | R * L - I |                                                    weight w1 = 1      [base]
+L2  anchor           mean | max_c R - F(L_s) |, F(L_s) = HE of the smoothed max-RGB          weight w2 = 0.15   [base lambda_1]
+L3  L smoothness     mean( |dx L| exp(-theta |dx Rs|) + |dy L| exp(-theta |dy Rs|) ), Rs = mean-filtered R,
+                     the weight is detached if cfg.detach_w3                                 weight w3 = 0.1    [base lambda_3]
+L4  R smoothness     phase5.losses.xexp_smoothness (paper form x * exp(-lambda x))           weight w4 (8b)
+"""
+from types import SimpleNamespace
+
+import torch
+import torch.nn.functional as Fn
+
+from phase5.losses import xexp_smoothness
+
+from .config import Phase6Config
+
+
+def loss_rec(R, L, image):
+    return (R * L - image).abs().mean()
+
+
+def loss_anchor(R, F):
+    return (R.max(dim=1, keepdim=True)[0] - F).abs().mean()
+
+
+def loss_L_smooth(L, R, cfg: Phase6Config):
+    Rs = Fn.avg_pool2d(R.detach() if cfg.detach_w3 else R, cfg.w3_mean_k, 1, cfg.w3_mean_k // 2, count_include_pad=False)
+    gx = (Rs[..., :, 1:] - Rs[..., :, :-1]).abs().mean(dim=1, keepdim=True)
+    gy = (Rs[..., 1:, :] - Rs[..., :-1, :]).abs().mean(dim=1, keepdim=True)
+    lx = (L[..., :, 1:] - L[..., :, :-1]).abs()
+    ly = (L[..., 1:, :] - L[..., :-1, :]).abs()
+    return (lx * torch.exp(-cfg.theta * gx)).mean() + (ly * torch.exp(-cfg.theta * gy)).mean()
+
+
+def loss_R_smooth(R, cfg: Phase6Config):
+    return xexp_smoothness(R, SimpleNamespace(tv_mean_k=cfg.tv_mean_k, tv_norm_k=cfg.tv_norm_k, tv_xexp_lambda=cfg.tv_xexp_lambda))
+
+
+def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
+    return {"L1": loss_rec(out["R"], out["L"], image), "L2": loss_anchor(out["R"], out["F"]),
+            "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg)}
+
+
+def total_loss(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
+    if cfg.w4 is None:
+        raise ValueError("cfg.w4 is not set: run balance.set_w4(...) first (decision 8b), or pass --w4")
+    raw = raw_terms(out, image, cfg)
+    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4}
+    res = {"L_total": sum(w[k] * v for k, v in raw.items())}
+    res.update({k: v.detach() for k, v in raw.items()})
+    return res

@@ -1,0 +1,22 @@
+# Phase 6: enhancement inside R (designed step by step with the user, 2026-12-13)
+
+Pipeline (each step is a decision made in the design talk; [interim] = not tuned or verified):
+1. Input = the original low-light image (no synthetic noise).
+2. L0 = max(R,G,B).
+3. sigma_hat = Immerkaer noise estimate of L0 only; sigma_r = 4 * sigma_hat (same [0,1] scale as L0).
+4. L_s = bilateral(L0), radius 4 and sigma_s 2 [interim], per-image sigma_r.
+5. F = histogram equalisation of L_s (base code function).
+6. R0 = I / max(L0, eps).
+7. R_start = R0 * F, L_start = L0 / max(F, eps), both in [0,1] (eps = 1e-4).
+8. Small U-Net with residual blocks (base 12, 3 levels, 128,872 parameters), input (R_start, L_start), output corrections (dR, dL), last conv zero-initialised.
+9. R = Pi(R_start + dR), L = Pi(L_start + dL), straight-through projection to [0,1].
+10. L1 = mean |R*L - I|, weight 1 (base).
+11. L2 = mean |max_c R - F|, weight 0.15 (base lambda_1).
+12. L3 = smoothness of L weighted by exp(-theta * mean-filtered |grad R|), theta 0.1, weight 0.1 (base); weight detached [interim].
+13. L4 = x*exp(-lambda x) smoothness of R (paper form, Version B settings [interim]); w4 calculated once from start-state gradients (balance.py), then fixed.
+14. The enhanced image is R, not R*L.
+
+Not exact at the start where L0 / F > 1 (L is limited to 1); `start_exact_fraction` reports it.
+Data: `--crop_mode resize` (default, base-code behaviour: whole image resized) or `random_crop` (native resolution, random crops).
+Run `python -m phase6.tests.test_phase6` (18 tests). Train: `python -m phase6.train ...`; only calculate w4: add `--calibrate_only`.
+No result on LOL exists yet: everything above is checked on synthetic images only.

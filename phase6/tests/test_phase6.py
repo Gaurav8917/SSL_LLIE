@@ -1,0 +1,317 @@
+"""Checks of the agreed Phase 6 design. Run from the repo root:  python -m phase6.tests.test_phase6"""
+import math
+import os
+import tempfile
+
+import numpy as np
+import torch
+
+from phase5.filters import bilateral as bilateral_phase5
+from phase6.balance import set_w4, term_gradient_norms
+from phase6.config import Phase6Config
+from phase6.losses import loss_anchor, loss_L_smooth, loss_R_smooth, loss_rec, total_loss
+from phase6.model import Phase6Net, project_st
+from phase6.prep import bilateral_map, build_start, immerkaer_sigma, max_rgb
+
+torch.manual_seed(0)
+CFG = Phase6Config()
+
+
+def toy_map(sig=0.0, h=96, w=96, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    c = torch.full((h, w), 0.03)
+    c[:, 40:] = 0.15
+    c[64:, :] = c[64:, :] * 0.5 + 0.02
+    c[60:80, 60:80] = 0.4
+    return (c + sig * torch.randn(h, w, generator=g)).clamp(0, 1)[None, None]
+
+
+def dark_image(b=2, h=48, w=64, sig=0.006, seed=1):
+    g = torch.Generator().manual_seed(seed)
+    base = toy_map(0.0, h, w)[0, 0]
+    col = torch.tensor([1.0, 0.8, 0.6]).view(3, 1, 1)
+    x = (base.unsqueeze(0) * col).unsqueeze(0).repeat(b, 1, 1, 1)
+    return (x + sig * torch.randn(x.shape, generator=g)).clamp(0, 1)
+
+
+def test_noise_estimate_uses_max_rgb_only_and_is_right():
+    for s in (0.005, 0.01, 0.02):
+        est = float(immerkaer_sigma(toy_map(s)))
+        assert abs(est - s) / s < 0.15, (s, est)
+    assert float(immerkaer_sigma(toy_map(0.0))) < 5e-4          # edges alone give almost nothing
+    for bad in (torch.rand(1, 3, 16, 16), torch.rand(16, 16)):   # three RGB channels / wrong rank are refused
+        try:
+            immerkaer_sigma(bad)
+        except ValueError:
+            continue
+        raise AssertionError("immerkaer_sigma must refuse anything but a (B,1,H,W) map")
+    x = dark_image(1)
+    assert torch.allclose(build_start(x, CFG)["sigma"], immerkaer_sigma(max_rgb(x)))   # the pipeline uses the max-RGB map
+
+
+def test_bilateral_same_scale_and_matches_phase5():
+    x = toy_map(0.01)
+    a = bilateral_map(x, 3, 2.0, torch.tensor([0.03]))
+    b = bilateral_phase5(x, 3, 2.0, 0.03)
+    assert torch.allclose(a, b, atol=1e-6)
+    c = 0.5                                                      # intensity scale: filtering c*x with c*sigma_r equals c*filtering x
+    assert torch.allclose(bilateral_map(c * x, 3, 2.0, torch.tensor([c * 0.03])), c * a, atol=1e-6)
+    two = bilateral_map(torch.cat([x, x]), 3, 2.0, torch.tensor([0.005, 0.2]))
+    assert not torch.allclose(two[0], two[1])                    # per-image sigma_r really is per image
+    st = build_start(dark_image(2), CFG)                         # sigma_r = 4 * sigma_hat, and L_s is the filter of exactly L0 with it
+    assert torch.allclose(st["sigma_r"], (CFG.sigma_k * st["sigma"]).clamp_min(CFG.sigma_r_min))
+    assert torch.allclose(st["L_s"], bilateral_map(st["L0"], CFG.bil_radius, CFG.bil_sigma_s, st["sigma_r"]))
+
+
+def test_no_synthetic_noise_and_deterministic():
+    x = dark_image(2)
+    a, b = build_start(x, CFG), build_start(x, CFG)
+    assert all(torch.equal(a[k], b[k]) for k in ("L0", "L_s", "F", "R_start", "L_start"))
+    net = Phase6Net(CFG).eval()
+    with torch.no_grad():
+        assert torch.equal(net(x)["R"], net(x)["R"])             # no random draw anywhere in the forward pass
+    assert torch.equal(a["L0"], x.max(1, keepdim=True)[0])        # the start sees the input unchanged
+
+
+def test_start_state_is_exact_and_anchored_where_defined():
+    x = dark_image(2)
+    st = build_start(x, CFG)
+    ok = (st["L0"] / st["F"].clamp_min(CFG.eps_div) <= 1.0) & (st["F"] > CFG.eps_div) & (st["L0"] > CFG.eps_div)
+    assert ok.float().mean() > 0.9
+    rec = (st["R_start"] * st["L_start"] - x).abs().amax(1, keepdim=True)
+    assert rec[ok].max() < 1e-5
+    mx = st["R_start"].max(1, keepdim=True)[0]
+    assert (mx - st["F"]).abs()[ok].max() < 1e-5                 # max channel of R_start is F(L_s): the anchor holds at the start
+    assert st["R_start"].min() >= 0 and st["R_start"].max() <= 1 and st["L_start"].min() >= 0 and st["L_start"].max() <= 1
+    assert 0.0 <= float(st["start_exact_fraction"]) <= 1.0
+
+
+def test_epsilon_division_is_stable():
+    x = dark_image(2)
+    x[0, :, 0:4, 0:4] = 0.0                                     # black block: L0 = 0
+    x[1, :, 5:9, 5:9] = 1.0                                     # white block
+    x[1, 0, 20, 20], x[1, 1, 20, 20], x[1, 2, 20, 20] = 1e-6, 0.0, 0.0   # L0 below eps_div
+    net = Phase6Net(CFG)
+    out = net(x)
+    for k in ("R_start", "L_start", "F", "R0", "R", "L", "L_s"):
+        assert torch.isfinite(out[k]).all(), k
+    assert out["R0"].max() <= 1.0 + 1e-6 and out["R"].min() >= 0 and out["R"].max() <= 1
+    assert float(build_start(torch.zeros(1, 3, 16, 16), CFG)["sigma_r"]) >= CFG.sigma_r_min * (1 - 1e-5)   # flat image: sigma_r > 0 (float32 rounding)
+
+
+def test_straight_through_projection():
+    x = torch.tensor([-0.5, 0.2, 1.7], requires_grad=True)
+    y = project_st(x, 0.0, 1.0)
+    assert torch.equal(y.detach(), torch.tensor([0.0, 0.2, 1.0]))   # forward value is the clamp
+    (y * torch.tensor([1.0, 2.0, 3.0])).sum().backward()
+    assert torch.equal(x.grad, torch.tensor([1.0, 2.0, 3.0]))        # gradient passes through the unclipped values, also outside the range
+
+
+def test_network_start_is_exact_size_and_any_image_size():
+    net = Phase6Net(CFG)
+    assert sum(p.numel() for p in net.parameters()) == 128872          # decision 7b
+    x = dark_image(1, h=37, w=53)
+    out = net(x)
+    assert out["R"].shape == x.shape and out["L"].shape == (1, 1, 37, 53)
+    assert torch.equal(out["R"], out["R_start"]) and torch.equal(out["L"], out["L_start"])   # zero-initialised last conv
+
+
+def test_gradients_reach_all_parameters():
+    net = Phase6Net(CFG)
+    torch.nn.init.normal_(net.net.out.weight, std=0.05)               # break the zero start only for this test
+    CFG2 = Phase6Config(w4=0.4)
+    net.cfg = CFG2
+    x = dark_image(2, h=32, w=32)
+    total_loss(net(x), x, CFG2)["L_total"].backward()
+    bad = [n for n, p in net.named_parameters() if p.grad is None or not torch.isfinite(p.grad).all() or p.grad.abs().sum() == 0]
+    assert not bad, bad
+
+
+def test_output_is_R_not_R_times_L():
+    net = Phase6Net(CFG).eval()
+    x = dark_image(1)
+    out = net(x)
+    enh = net.enhance(x)
+    assert torch.equal(enh, out["R"].clamp(0, 1))
+    assert not torch.allclose(enh, out["R"] * out["L"], atol=1e-3)
+
+
+def _hand_L3(L, R, theta, k):
+    """Independent, loop-based version of Loss 3 for one image (L: HxW, R: 3xHxW)."""
+    H, W = L.shape
+    Rs = np.zeros((3, H, W))
+    for c in range(3):
+        for y in range(H):
+            for x in range(W):
+                ys, ye, xs, xe = max(0, y - k // 2), min(H, y + k // 2 + 1), max(0, x - k // 2), min(W, x + k // 2 + 1)
+                Rs[c, y, x] = R[c, ys:ye, xs:xe].mean()          # mean over the valid window only
+    gx = np.abs(Rs[:, :, 1:] - Rs[:, :, :-1]).mean(0)             # channel mean
+    gy = np.abs(Rs[:, 1:, :] - Rs[:, :-1, :]).mean(0)
+    lx, ly = np.abs(L[:, 1:] - L[:, :-1]), np.abs(L[1:, :] - L[:-1, :])
+    return (lx * np.exp(-theta * gx)).mean() + (ly * np.exp(-theta * gy)).mean()
+
+
+def test_losses_values():
+    x = dark_image(2)
+    st = build_start(x, CFG)
+    ok = ((st["L0"] / st["F"].clamp_min(CFG.eps_div) <= 1.0) & (st["F"] > CFG.eps_div)).float()
+    assert float(((st["R_start"] * st["L_start"] - x).abs().amax(1, keepdim=True) * ok).max()) < 1e-5
+    L = torch.full((1, 1, 16, 16), 0.3)
+    assert float(loss_L_smooth(L, torch.rand(1, 3, 16, 16), CFG)) == 0.0     # constant L: no smoothness cost
+    assert float(loss_R_smooth(torch.full((1, 3, 20, 20), 0.4), CFG)) == 0.0
+    g = torch.Generator().manual_seed(3)
+    Rr, Lr, Ir = torch.rand(1, 3, 9, 11, generator=g), torch.rand(1, 1, 9, 11, generator=g), torch.rand(1, 3, 9, 11, generator=g)
+    Fr = torch.rand(1, 1, 9, 11, generator=g)
+    assert abs(float(loss_rec(Rr, Lr, Ir)) - np.abs(Rr[0].numpy() * Lr[0].numpy() - Ir[0].numpy()).mean()) < 1e-6      # L1 by hand
+    assert abs(float(loss_anchor(Rr, Fr)) - np.abs(Rr[0].numpy().max(0) - Fr[0, 0].numpy()).mean()) < 1e-6              # L2 by hand
+    for theta, k in ((0.1, 5), (2.0, 5), (0.1, 3)):                                                                       # L3 by hand: theta, mean filter, exp weight, channel mean
+        v = float(loss_L_smooth(Lr, Rr, Phase6Config(theta=theta, w3_mean_k=k)))
+        assert abs(v - _hand_L3(Lr[0, 0].numpy(), Rr[0].numpy(), theta, k)) < 1e-5, (theta, k)
+    assert abs(float(loss_L_smooth(Lr, Rr, Phase6Config(theta=0.1))) - float(loss_L_smooth(Lr, Rr, Phase6Config(theta=2.0)))) > 1e-4
+
+
+def test_total_loss_applies_each_weight():
+    x = dark_image(1, 24, 24)
+    cfg = Phase6Config(w1=1.0, w2=2.0, w3=3.0, w4=5.0)
+    out = Phase6Net(cfg)(x)
+    t = total_loss(out, x, cfg)
+    assert abs(float(t["L_total"]) - (1.0 * float(t["L1"]) + 2.0 * float(t["L2"]) + 3.0 * float(t["L3"]) + 5.0 * float(t["L4"]))) < 1e-6
+    assert min(float(t["L1"]), float(t["L2"]), float(t["L3"]), float(t["L4"])) >= 0 and float(t["L3"]) > 0 and float(t["L4"]) > 0
+    cfg2 = Phase6Config(w1=5.0, w2=3.0, w3=2.0, w4=1.0)                                        # swapped weights give a different total
+    assert abs(float(total_loss(out, x, cfg2)["L_total"]) - float(t["L_total"])) > 1e-5
+
+
+def test_loss3_weight_detach():
+    L = torch.rand(1, 1, 16, 16, requires_grad=True)
+    R = torch.rand(1, 3, 16, 16, requires_grad=True)
+    loss_L_smooth(L, R, Phase6Config(detach_w3=True)).backward()
+    assert (R.grad is None or R.grad.abs().sum() == 0) and L.grad.abs().sum() > 0
+    R2 = R.detach().clone().requires_grad_(True)
+    loss_L_smooth(L, R2, Phase6Config(detach_w3=False)).backward()
+    assert R2.grad.abs().sum() > 0
+
+
+def test_loss4_finite_on_dark_noisy_images():
+    R = (dark_image(2, 48, 48, sig=0.02) * 3).clamp(0, 1).requires_grad_(True)
+    v = loss_R_smooth(R, CFG)
+    v.backward()
+    assert torch.isfinite(v) and v >= 0 and torch.isfinite(R.grad).all()
+
+
+def test_balance_sets_w4_once_and_matches_rule():
+    x = dark_image(8, 40, 40, sig=0.006)
+    c1 = Phase6Config()
+    w4 = set_w4(x, c1, verbose=False)
+    g = term_gradient_norms(x[:8], Phase6Config(), perturb=False, seed=0)
+    assert w4 > 0 and math.isfinite(w4) and c1.w4 == w4
+    assert abs(w4 * g["L4"] - c1.w3 * g["L3"]) / (c1.w3 * g["L3"]) < 1e-5     # w4*|grad L4| = ratio * w3*|grad L3| (batch of 8 = one batch)
+    c2 = Phase6Config(balance_ratio=2.0)
+    assert abs(set_w4(x, c2, verbose=False) / w4 - 2.0) < 1e-5
+    assert set_w4(x, Phase6Config(), verbose=False) == w4                       # deterministic
+    try:
+        total_loss(Phase6Net(Phase6Config())(x[:1]), x[:1], Phase6Config())     # w4 not set -> refuse
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("total_loss must refuse to run without w4")
+
+
+def test_balance_gradient_is_the_one_the_network_corrections_receive():
+    from phase6.losses import raw_terms
+    x = dark_image(2, 32, 32)
+    st = build_start(x, CFG)
+    dR, dL = torch.zeros_like(st["R_start"], requires_grad=True), torch.zeros_like(st["L_start"], requires_grad=True)
+    out = {**st, "R": project_st(st["R_start"] + dR, 0, 1), "L": project_st(st["L_start"] + dL, 0, 1)}
+    L4 = raw_terms(out, x, CFG)["L4"]
+    gR, gL = torch.autograd.grad(L4, (dR, dL), allow_unused=True)
+    own = float(gR.norm()) if gL is None else float(torch.sqrt(gR.norm() ** 2 + gL.norm() ** 2))
+    assert abs(own - term_gradient_norms(x, CFG)["L4"]) / own < 1e-5
+    # (no finite-difference check: L4 uses a min-max window and the projection is straight-through, so it is not smooth)
+
+
+def test_training_from_zero_init_moves_the_network():
+    cfg = Phase6Config(w4=0.4)
+    net = Phase6Net(cfg)
+    opt = torch.optim.AdamW(net.parameters(), lr=1e-3)
+    x = dark_image(2, 32, 32)
+    w0 = net.net.out.weight.detach().clone()
+    t = total_loss(net(x), x, cfg)["L_total"]
+    t.backward()
+    assert net.net.out.weight.grad.abs().sum() > 0                    # only the zero-initialised last layer has gradient at step 1
+    assert net.net.inc.weight.grad is None or net.net.inc.weight.grad.abs().sum() == 0
+    opt.step()
+    assert (net.net.out.weight - w0).abs().sum() > 0
+    opt.zero_grad()
+    total_loss(net(x), x, cfg)["L_total"].backward()
+    assert net.net.inc.weight.grad.abs().sum() > 0                    # after one step the earlier layers get gradient too
+
+
+def test_native_dataset_and_crop_mode_run():
+    import subprocess
+    import sys
+    from PIL import Image
+    from phase6.data import NativeDataset
+    with tempfile.TemporaryDirectory() as d:
+        low, high = os.path.join(d, "low"), os.path.join(d, "high")
+        os.makedirs(low)
+        os.makedirs(high)
+        rng = np.random.RandomState(1)
+        for i in range(6):
+            a = (rng.rand(48, 72, 3) ** 3 * 60).astype("uint8")
+            Image.fromarray(a).save(os.path.join(low, f"{i}.png"))
+            Image.fromarray(np.clip(a.astype(int) * 3, 0, 255).astype("uint8")).save(os.path.join(high, f"{i}.png"))
+        full = NativeDataset(low, ["0.png"], high)[0]
+        assert full["low"].shape == (3, 48, 72) and full["high"].shape == (3, 48, 72)             # native size, no resize
+        raw = np.asarray(Image.open(os.path.join(low, "0.png")).convert("RGB"), dtype=np.float32) / 255.0
+        assert np.array_equal(full["low"].permute(1, 2, 0).numpy(), raw)                          # pixels unchanged
+        c = NativeDataset(low, ["0.png"], high, patch=32, random_crop=False)[0]
+        assert c["low"].shape == (3, 32, 32) and c["high"].shape == (3, 32, 32)
+        crops = {tuple(NativeDataset(low, ["0.png"], patch=32, random_crop=True)[0]["low"].flatten()[:5].tolist()) for _ in range(12)}
+        assert len(crops) > 1                                                                       # crops really are random
+        out = os.path.join(d, "run")
+        r = subprocess.run([sys.executable, "-m", "phase6.train", "--train_dir", low, "--train_high_dir", high, "--out_dir", out,
+                            "--epochs", "1", "--batch_size", "3", "--patch_size", "32", "--val_count", "2", "--num_workers", "0",
+                            "--device", "cpu", "--show_every", "1", "--balance_images", "4", "--bil_radius", "2",
+                            "--crop_mode", "random_crop"], capture_output=True, text=True, cwd=os.getcwd())
+        assert r.returncode == 0, r.stderr[-2000:]
+        assert "native resolution" in r.stdout and "PSNR(RGB)" in r.stdout
+
+
+def test_training_smoke_run():
+    import subprocess
+    import sys
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as d:
+        low, high = os.path.join(d, "low"), os.path.join(d, "high")
+        os.makedirs(low)
+        os.makedirs(high)
+        rng = np.random.RandomState(0)
+        for i in range(12):
+            a = (rng.rand(40, 40, 3) ** 3 * 60).astype("uint8")
+            Image.fromarray(a).save(os.path.join(low, f"{i}.png"))
+            Image.fromarray(np.clip(a.astype(int) * 3, 0, 255).astype("uint8")).save(os.path.join(high, f"{i}.png"))
+        out = os.path.join(d, "run")
+        r = subprocess.run([sys.executable, "-m", "phase6.train", "--train_dir", low, "--train_high_dir", high, "--out_dir", out,
+                            "--epochs", "2", "--batch_size", "4", "--patch_size", "40", "--val_count", "3", "--num_workers", "0",
+                            "--device", "cpu", "--show_every", "1", "--balance_images", "6", "--bil_radius", "2"],
+                           capture_output=True, text=True, cwd=os.getcwd())
+        assert r.returncode == 0, r.stderr[-2000:]
+        assert os.path.exists(os.path.join(out, "best.pth")) and os.path.exists(os.path.join(out, "last.pth"))
+        assert "w4 =" in r.stdout and "val_loss=" in r.stdout and "PSNR(RGB)" in r.stdout
+        import json, re
+        w4 = json.load(open(os.path.join(out, "config.json")))["phase6"]["w4"]
+        assert w4 is not None and w4 > 0 and math.isfinite(w4)                                       # w4 was calculated and saved
+        vals = [float(v) for v in re.findall(r"val_loss=([0-9.eE+-]+)", r.stdout)]
+        assert len(vals) == 2 and all(math.isfinite(v) for v in vals)
+        r2 = subprocess.run([sys.executable, "-m", "phase6.evaluate", "--checkpoint", os.path.join(out, "best.pth"), "--low_dir", low,
+                             "--high_dir", high, "--size", "40", "--device", "cpu"], capture_output=True, text=True, cwd=os.getcwd())
+        assert r2.returncode == 0, r2.stderr[-2000:]
+        nums = [float(v) for v in re.findall(r"[0-9]+\.[0-9]+", r2.stdout)]
+        assert len(nums) == 4 and all(math.isfinite(v) for v in nums), r2.stdout
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok  ", name)

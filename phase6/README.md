@@ -44,3 +44,9 @@ w4 is unchanged by this switch (its rule uses L3 and L4 only), but the L1 gradie
 `--r_smooth xexp` (default, decision 2a) or `--r_smooth tv` (plain total variation of R, diagnostic). Added after free per-pixel optimisation
 of the designed loss gave a WORSE image than the start (8 validation images: PSNR 17.653 -> 17.490, SSIM 0.610 -> 0.559), also with lambda 1 and 0.5.
 On R_start, pixels with W < 0.05 are 19.8% of the pixels but 2.2% of the L4 value (W = weight of xexp_smoothness). w4 must be recalculated (8b) for a new form.
+
+## Output colour balance (`out_color_balance`)
+`gray_world` (default `none`): `enhance()` scales each colour channel of R by mean_all / mean_c (per image) and clamps. Reference-free, output only, not used
+in training; `evaluate.py --out_color_balance gray_world` applies it to a finished run. Measured without it in the code (3 seeds, `best.pth`, 50 validation images):
+PSNR(RGB) 17.959 / 17.670 / 17.678 -> 18.261 / 18.046 / 18.065, SSIM(RGB) +0.002. The G channel is about 7% too bright in all three seeds (median needed gain 0.93).
+Assumes the scene averages to grey, so it can hurt on scenes with a strong dominant colour.

@@ -61,6 +61,17 @@ class SmallUNet(nn.Module):
         return self.out(x)[..., :h, :w]
 
 
+def color_balance(R: torch.Tensor, mode: str = "none", eps: float = 1e-4) -> torch.Tensor:
+    """Reference-free colour balance of the OUTPUT image. 'gray_world': channel c is scaled by mean_all / mean_c (per image), then clamped
+    to [0, 1]. The training forward pass does not use it."""
+    if mode == "none":
+        return R
+    if mode != "gray_world":
+        raise ValueError(f"unknown out_color_balance {mode!r} (use 'none' or 'gray_world')")
+    m = R.mean(dim=(2, 3), keepdim=True)
+    return (R * (m.mean(dim=1, keepdim=True) / m.clamp_min(eps))).clamp(0.0, 1.0)
+
+
 class Phase6Net(nn.Module):
     def __init__(self, cfg: Phase6Config = None):
         super().__init__()
@@ -82,4 +93,5 @@ class Phase6Net(nn.Module):
     @torch.no_grad()
     def enhance(self, image: torch.Tensor) -> torch.Tensor:
         """The enhanced image is R, not R * L."""
-        return self(image)["R"].clamp(0.0, 1.0)
+        R = self(image)["R"].clamp(0.0, 1.0)
+        return color_balance(R, self.cfg.out_color_balance)

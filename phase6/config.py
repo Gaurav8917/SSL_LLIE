@@ -37,6 +37,8 @@ class Phase6Config:
     charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:
                                        # mean(max(|R*L - I| - rec_tol * sigma_hat, 0)); sigma_hat has the intensity scale of I
+    out_color_balance: str = "none"    # [output step, default off] "none" | "gray_world": enhance() scales each colour channel so the three
+                                       # channel means are equal (the overall mean is kept). Uses the output image only, no reference. Not used in training.
     out_bound: Optional[float] = None  # [diagnostic switch; None = unbounded, as agreed] corrections d = b * tanh(d_raw / b)
     w4: Optional[float] = None   # [8b] None = calculated once from the start-state gradients, then fixed
     balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state

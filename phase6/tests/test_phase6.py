@@ -10,7 +10,7 @@ from phase5.filters import bilateral as bilateral_phase5
 from phase6.balance import set_w4, term_gradient_norms
 from phase6.config import Phase6Config
 from phase6.losses import loss_anchor, loss_L_smooth, loss_R_smooth, loss_rec, raw_terms, total_loss
-from phase6.model import Phase6Net, project_st
+from phase6.model import Phase6Net, color_balance, project_st
 from phase6.prep import bilateral_map, build_start, immerkaer_sigma, max_rgb
 
 torch.manual_seed(0)
@@ -450,6 +450,30 @@ def test_r_smooth_tv_switch():
     cfg = Phase6Config(target="arctan", r_smooth="tv", rec_tol=4.0)
     w4 = set_w4(dark_image(2), cfg, verbose=False)                     # the 8b rule runs with the TV form
     assert w4 > 0 and math.isfinite(w4)
+
+
+def test_gray_world_output_step():
+    R = torch.rand(2, 3, 6, 7, generator=torch.Generator().manual_seed(8)) * 0.5 + 0.2          # no clipping expected
+    out = color_balance(R, "gray_world")
+    m_in, m_out = R.mean((2, 3)), out.mean((2, 3))
+    want = R * (m_in.mean(1, keepdim=True) / m_in).view(2, 3, 1, 1)                               # by hand: channel c scaled by mean_all / mean_c
+    assert (out - want.clamp(0, 1)).abs().max() < 1e-6
+    assert (m_out - m_out.mean(1, keepdim=True)).abs().max() < 1e-6                             # the three channel means are now equal
+    assert (m_out.mean(1) - m_in.mean(1)).abs().max() < 1e-6                                    # overall mean kept
+    assert torch.equal(color_balance(R, "none"), R)
+    assert color_balance(R * 3.0, "gray_world").max() <= 1.0 and color_balance(R * 3.0, "gray_world").min() >= 0.0
+    try:
+        color_balance(R, "nope")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown mode accepted")
+    x = dark_image(2)
+    base = Phase6Net(Phase6Config(target="arctan"))
+    gw = Phase6Net(Phase6Config(target="arctan", out_color_balance="gray_world")); gw.load_state_dict(base.state_dict())
+    assert torch.allclose(gw.enhance(x), color_balance(base.enhance(x), "gray_world"))           # enhance() applies it, forward is unchanged
+    assert torch.equal(gw(x)["R"], base(x)["R"])
+    assert Phase6Config().out_color_balance == "none"                                           # default off
 
 
 if __name__ == "__main__":

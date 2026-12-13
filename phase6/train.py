@@ -198,6 +198,7 @@ def main():
     if args.test_low_dir and args.test_high_dir:                          # watch the test set (e.g. eval15) every show_every epochs; nothing is chosen from it
         monitor = DataLoader(PairedTestDataset(args.test_low_dir, args.test_high_dir, size=args.test_size or None), batch_size=1)
     best_val, best_psnr, best_epoch, best_model, wrote_best = float("inf"), -1.0, 0, None, False
+    prev_lt = float("inf")
     for epoch in range(args.epochs):
         t0, meters = time.time(), {}
         for batch in tqdm(loader, desc=f"epoch {epoch + 1}/{args.epochs}", leave=False):
@@ -232,6 +233,10 @@ def main():
             if show_name:
                 best_model = copy.deepcopy(model).eval()
             line += "   <- best (validation loss)"
+        lt = meters["L_total"].avg
+        if epoch > 0 and lt > 2.0 * prev_lt:                              # display-only warning, nothing is changed or chosen by it
+            line += f"   <-- WARNING: L_total jumped x{lt / prev_lt:.1f} (training may be unstable)"
+        prev_lt = lt
         print(line)
         with open(log_path, "a") as fh:
             fh.write(line + "\n")

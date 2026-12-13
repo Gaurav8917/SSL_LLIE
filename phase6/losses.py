@@ -58,17 +58,31 @@ def _tanh_tv(R, c):
     return (cx * torch.tanh(dx / cx)).mean() + (cy * torch.tanh(dy / cy)).mean()
 
 
+def _lorentz_tv(R, c):
+    """mean( c * log(1 + (|dx R| / c)^2) ) + the same for dy; c (B,1,H,W) is averaged over the two pixels of each difference.
+    Force on a difference d (the derivative): 2 (d/c) / (1 + (d/c)^2). It is ~0 for d << c (tiny gradients are not pushed to zero),
+    exactly 1 at d = c (the same maximum as TV and tanh-TV) and falls again for d >> c (strong edges are not flattened)."""
+    cx = 0.5 * (c[..., :, 1:] + c[..., :, :-1])
+    cy = 0.5 * (c[..., 1:, :] + c[..., :-1, :])
+    dx = (R[..., :, 1:] - R[..., :, :-1]).abs()
+    dy = (R[..., 1:, :] - R[..., :-1, :]).abs()
+    return (cx * torch.log1p((dx / cx) ** 2)).mean() + (cy * torch.log1p((dy / cy) ** 2)).mean()
+
+
 def _amplified_noise_scale(cfg: Phase6Config, out: dict):
     if out is None or any(k not in out for k in ("sigma", "F", "L0")):
         raise ValueError("this r_smooth form needs the start-state terms sigma, F, L0 (pass out=...)")
     return (cfg.r_smooth_c * out["sigma"].view(-1, 1, 1, 1) * out["F"] / out["L0"].clamp_min(cfg.eps_div)).detach().clamp_min(1e-6)
 
 
-def _split_smooth(R, c):
-    """Plain TV of the two chroma channels (B - Y, R - Y; mean over the two) + tanh_tv of the luma Y (0.299 R + 0.587 G + 0.114 B); weights 1 : 1."""
+def _split_smooth(R, c, luma="tanh"):
+    """Plain TV of the two chroma channels (B - Y, R - Y; mean over the two) + tanh_tv (luma="tanh") or Lorentzian TV (luma="lorentz") of the
+    luma Y (0.299 R + 0.587 G + 0.114 B); weights 1 : 1."""
     Y = 0.299 * R[:, :1] + 0.587 * R[:, 1:2] + 0.114 * R[:, 2:3]
     C = torch.cat([R[:, 2:3] - Y, R[:, :1] - Y], dim=1)
     tv_c = (C[..., :, 1:] - C[..., :, :-1]).abs().mean() + (C[..., 1:, :] - C[..., :-1, :]).abs().mean()
+    if luma == "lorentz":
+        return tv_c + _lorentz_tv(Y, c)
     return tv_c + _tanh_tv(Y, c)
 
 
@@ -79,8 +93,10 @@ def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
         return _tanh_tv(R, _amplified_noise_scale(cfg, out))
     if cfg.r_smooth == "split":     # chroma: plain TV; luma: tanh_tv with the same c
         return _split_smooth(R, _amplified_noise_scale(cfg, out))
+    if cfg.r_smooth == "split_lor":  # chroma: plain TV; luma: Lorentzian TV with the same c (weak force on tiny gradients)
+        return _split_smooth(R, _amplified_noise_scale(cfg, out), luma="lorentz")
     if cfg.r_smooth != "xexp":
-        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp', 'tv', 'tanh_tv' or 'split')")
+        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp', 'tv', 'tanh_tv', 'split' or 'split_lor')")
     return xexp_smoothness(R, SimpleNamespace(tv_mean_k=cfg.tv_mean_k, tv_norm_k=cfg.tv_norm_k, tv_xexp_lambda=cfg.tv_xexp_lambda))
 
 

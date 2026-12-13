@@ -36,6 +36,7 @@ class Phase6Config:
     r_smooth: str = "xexp"       # [diagnostic switch; default = the agreed design 2a] form of Loss 4: "xexp" | "tv" (plain total variation of R)
                                  # | "tanh_tv": mean(c * tanh(|dR| / c)) for dx and dy, c = r_smooth_c * sigma_hat * F / L0 per pixel (detached)
                                  # | "split": plain TV of the two chroma channels (B - Y, R - Y; mean of the two) + tanh_tv of the luma Y of R (weights 1 : 1, one w4 for both)
+                                 # | "split_lor": as "split" but the luma part is the Lorentzian c * log(1 + (|d| / c)^2) (force ~0 for tiny d, 1 at d = c, falls above)
     rec_loss: str = "l1"         # [diagnostic switch; default = the agreed design] form of L1 and L2: "l1" | "charbonnier"
     charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:

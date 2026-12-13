@@ -612,6 +612,40 @@ def test_cored_luma_detail_hand_computation_and_switch():
     assert Phase6Config().out_detail == "none"
 
 
+def test_r_smooth_split_lor_hand_value_force_and_balance():
+    from phase6.losses import _lorentz_tv, _split_smooth
+    # by hand, one row: values 0, 0.1, 0.1, 0.5 -> |dx| = 0.1, 0, 0.4 ; c = 0.2
+    R = torch.tensor([[[[0.0, 0.1, 0.1, 0.5]]]]).repeat(1, 3, 2, 1)
+    c = torch.full((1, 1, 2, 4), 0.2)
+    want = np.mean([0.2 * math.log(1 + (0.1 / 0.2) ** 2), 0.0, 0.2 * math.log(1 + (0.4 / 0.2) ** 2)])
+    assert abs(float(_lorentz_tv(R, c)) - want) < 1e-6
+    # force (derivative on one difference): ~0 for d << c, 1 at d = c, small again for d >> c
+    for g, lo, hi in ((1e-4, 0.0, 0.001), (0.2, 0.9999, 1.0001), (5.0, 0.0, 0.1)):
+        x = torch.tensor([[[[0.0, g]]]], requires_grad=True)
+        _lorentz_tv(x, torch.full((1, 1, 1, 2), 0.2)).backward()
+        assert lo <= abs(float(x.grad[0, 0, 0, 1])) <= hi, g
+    # split: a pure luma change gives the luma term only; a pure colour change leaves the luma term at ~0
+    base = torch.full((1, 3, 6, 6), 0.4); ramp = base + torch.linspace(0, 0.3, 6).view(1, 1, 1, 6)
+    cc = torch.full((1, 1, 6, 6), 0.05)
+    assert abs(float(_split_smooth(ramp, cc, luma="lorentz")) - float(_lorentz_tv(luma_bt601(ramp), cc))) < 1e-6
+    d = torch.tensor([0.1, -0.1, 0.0]); d[2] = -(0.299 * d[0] + 0.587 * d[1]) / 0.114
+    col = base + d.view(1, 3, 1, 1) * torch.linspace(0, 1, 6).view(1, 1, 1, 6)
+    assert float(_lorentz_tv(luma_bt601(col), cc)) < 1e-6 and float(_split_smooth(col, cc, luma="lorentz")) > 1e-3
+    assert abs(float(_split_smooth(ramp, cc)) - float(_split_smooth(ramp, cc, luma="lorentz"))) > 1e-6   # the switch changes the value
+    cfg = Phase6Config(target="arctan", r_smooth="split_lor", rec_tol=4.0)
+    x = dark_image(2); st = build_start(x, cfg)
+    assert float(loss_R_smooth(st["R_start"], cfg, st)) > 0
+    try:
+        loss_R_smooth(st["R_start"], cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("split_lor without start-state terms accepted")
+    w4 = set_w4(x, cfg, verbose=False)
+    assert w4 > 0 and math.isfinite(w4)
+    assert Phase6Config().r_smooth == "xexp"
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

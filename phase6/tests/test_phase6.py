@@ -433,6 +433,25 @@ def test_rec_tol_start_state_zero_and_w4_inputs_unchanged():
     assert float(raw_terms(out, x, net.cfg)["L1"]) < 1e-9
 
 
+def test_r_smooth_tv_switch():
+    R = torch.rand(2, 3, 7, 9, generator=torch.Generator().manual_seed(4))
+    n = R.numpy()
+    want = np.abs(n[..., :, 1:] - n[..., :, :-1]).mean() + np.abs(n[..., 1:, :] - n[..., :-1, :]).mean()     # TV by hand
+    assert abs(float(loss_R_smooth(R, Phase6Config(r_smooth="tv"))) - want) < 1e-6
+    assert float(loss_R_smooth(torch.full((1, 3, 8, 8), 0.4), Phase6Config(r_smooth="tv"))) == 0.0
+    assert abs(float(loss_R_smooth(R, Phase6Config())) - float(loss_R_smooth(R, Phase6Config(r_smooth="xexp")))) == 0.0   # default = xexp, unchanged
+    assert abs(float(loss_R_smooth(R, Phase6Config())) - want) > 1e-4
+    try:
+        loss_R_smooth(R, Phase6Config(r_smooth="nope"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown r_smooth accepted")
+    cfg = Phase6Config(target="arctan", r_smooth="tv", rec_tol=4.0)
+    w4 = set_w4(dark_image(2), cfg, verbose=False)                     # the 8b rule runs with the TV form
+    assert w4 > 0 and math.isfinite(w4)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

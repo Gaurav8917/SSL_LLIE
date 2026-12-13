@@ -49,6 +49,10 @@ def loss_L_smooth(L, R, cfg: Phase6Config):
 
 
 def loss_R_smooth(R, cfg: Phase6Config):
+    if cfg.r_smooth == "tv":        # diagnostic: plain total variation, mean |dx R| + mean |dy R| over all channels (no weight, no normalisation)
+        return (R[..., :, 1:] - R[..., :, :-1]).abs().mean() + (R[..., 1:, :] - R[..., :-1, :]).abs().mean()
+    if cfg.r_smooth != "xexp":
+        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp' or 'tv')")
     return xexp_smoothness(R, SimpleNamespace(tv_mean_k=cfg.tv_mean_k, tv_norm_k=cfg.tv_norm_k, tv_xexp_lambda=cfg.tv_xexp_lambda))
 
 

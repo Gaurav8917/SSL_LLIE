@@ -32,6 +32,7 @@ class Phase6Config:
     tv_mean_k: int = 5           # [interim, Version B] Loss 4
     tv_norm_k: int = 7           # [interim, Version B] Loss 4
     tv_xexp_lambda: float = 2.0  # [interim, Version B] Loss 4
+    r_smooth: str = "xexp"       # [diagnostic switch; default = the agreed design 2a] form of Loss 4: "xexp" | "tv" (plain total variation of R)
     rec_loss: str = "l1"         # [diagnostic switch; default = the agreed design] form of L1 and L2: "l1" | "charbonnier"
     charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:

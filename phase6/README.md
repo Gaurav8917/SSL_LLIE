@@ -39,3 +39,8 @@ smoothed state than for the start state, although PSNR/SSIM were higher. Smoothi
 multiplying by F (anchor kept): plain L1 delta +0.00037 / +0.00068 / +0.00108, with t = 4 delta -0.00023 / -0.00042 / -0.00052 (bilateral range 0.05 / 0.10 / 0.20),
 PSNR 16.866 / 16.934 / 17.032, SSIM 0.647 / 0.699 / 0.746 (start 16.814 / 0.5909). This says nothing about whether training reaches such states.
 w4 is unchanged by this switch (its rule uses L3 and L4 only), but the L1 gradient at the exact start is now 0.
+
+## Loss 4 form switch (`--r_smooth`)
+`--r_smooth xexp` (default, decision 2a) or `--r_smooth tv` (plain total variation of R, diagnostic). Added after free per-pixel optimisation
+of the designed loss gave a WORSE image than the start (8 validation images: PSNR 17.653 -> 17.490, SSIM 0.610 -> 0.559), also with lambda 1 and 0.5.
+On R_start, pixels with W < 0.05 are 19.8% of the pixels but 2.2% of the L4 value (W = weight of xexp_smoothness). w4 must be recalculated (8b) for a new form.

@@ -21,7 +21,7 @@ from s2unet.utils import AverageMeter, count_parameters, psnr, save_checkpoint, 
 
 from phase5.data import NamedLowDataset, NamedPairDataset, make_split, save_split
 from .data import NativeDataset
-from .balance import set_w4
+from .balance import set_w4, set_w5
 from .config import Phase6Config
 from .losses import total_loss
 from .model import Phase6Net
@@ -175,11 +175,15 @@ def main():
                     else NamedPairDataset(args.train_dir, args.train_high_dir, [show_name], args.patch_size))
         print(f"NOTE: no validation split, so the panel shows the training image {show_name} (not an unseen image).")
 
-    if cfg.w4 is None:                                    # decision 8b: from the exact start state of training images, then fixed
+    if cfg.w4 is None or (cfg.edge_keep and cfg.w5 is None):
         n = min(cfg.balance_images, len(train_set))
         imgs = torch.stack([calib_set[i]["low"] for i in range(n)]).to(device)
-        print(f"Calculating w4 (decision 8b) from {n} training images ...")
-        set_w4(imgs, cfg)
+        if cfg.w4 is None:                                # decision 8b: from the exact start state of training images, then fixed
+            print(f"Calculating w4 (decision 8b) from {n} training images ...")
+            set_w4(imgs, cfg)
+        if cfg.edge_keep and cfg.w5 is None:              # Loss 5: from the blurred start state, relative to w4, then fixed
+            print(f"Calculating w5 (Loss 5) from {n} training images ...")
+            set_w5(imgs, cfg)
     if args.calibrate_only:
         return
     model = Phase6Net(cfg).to(device)
@@ -192,7 +196,7 @@ def main():
     print("Start: sigma_r = %.1f x sigma_hat (Immerkaer on max-RGB) | bilateral radius %d sigma_s %.1f | eps_div %.0e"
           % (cfg.sigma_k, cfg.bil_radius, cfg.bil_sigma_s, cfg.eps_div))
     print(f"Switches: rec_loss={cfg.rec_loss} (eps {cfg.charb_eps}) | rec_tol={cfg.rec_tol} | out_bound={cfg.out_bound} | grad_clip={args.grad_clip}  (defaults = the agreed design)")
-    print(f"Loss weights (fixed): w1={cfg.w1} w2={cfg.w2} w3={cfg.w3} (theta {cfg.theta}, detach {cfg.detach_w3}) w4={cfg.w4:.4f}")
+    print(f"Loss weights (fixed): w1={cfg.w1} w2={cfg.w2} w3={cfg.w3} (theta {cfg.theta}, detach {cfg.detach_w3}) w4={cfg.w4:.4f}" + (f" w5={cfg.w5:.4f} (edge keeping on)" if cfg.edge_keep else ""))
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase6": cfg.to_dict(), "args": vars(args)}, fh, indent=2)
     log_path = os.path.join(args.out_dir, "train_log.txt")

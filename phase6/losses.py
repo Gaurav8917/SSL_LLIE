@@ -86,6 +86,30 @@ def _split_smooth(R, c, luma="tanh"):
     return tv_c + _tanh_tv(Y, c)
 
 
+def _edge_keep(Y, Ys, tau):
+    """Loss 5 on luma maps (B,1,H,W): sum over M of relu(g(Ys) - g(Y)) / number of pixels in M, both directions together.
+    g = |difference to the right / lower neighbour|; M = 1 where g(Ys) > tau (tau averaged over the two pixels of the difference).
+    Only lost edge strength costs something; an edge that gets stronger costs nothing. Ys and tau carry no gradient."""
+    num, den = 0.0, 0.0
+    for sl_a, sl_b in ((((..., slice(None), slice(1, None)), (..., slice(None), slice(None, -1)))),
+                       (((..., slice(1, None), slice(None)), (..., slice(None, -1), slice(None))))):
+        gs = (Ys[sl_a] - Ys[sl_b]).abs()
+        gy = (Y[sl_a] - Y[sl_b]).abs()
+        t = 0.5 * (tau[sl_a] + tau[sl_b])
+        m = (gs > t).float()
+        num = num + (m * torch.relu(gs - gy)).sum()                       # relu: gradient 0 at exact equality (R = R_start), so the start state is a rest point
+        den = den + m.sum()
+    return num / den.clamp_min(1.0)
+
+
+def loss_edge_keep(R, cfg: Phase6Config, out: dict):
+    if out is None or "R_start" not in out:
+        raise ValueError("loss_edge_keep needs the start state (pass out=...)")
+    tau = _amplified_noise_scale(cfg, out)
+    luma = lambda x: 0.299 * x[:, :1] + 0.587 * x[:, 1:2] + 0.114 * x[:, 2:3]
+    return _edge_keep(luma(R), luma(out["R_start"]).detach(), tau)
+
+
 def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
     if cfg.r_smooth == "tv":        # diagnostic: plain total variation, mean |dx R| + mean |dy R| over all channels (no weight, no normalisation)
         return (R[..., :, 1:] - R[..., :, :-1]).abs().mean() + (R[..., 1:, :] - R[..., :-1, :]).abs().mean()
@@ -101,15 +125,20 @@ def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
 
 
 def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
-    return {"L1": loss_rec(out["R"], out["L"], image, cfg, out.get("sigma")), "L2": loss_anchor(out["R"], out["F"], cfg),
-            "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg, out)}
+    res = {"L1": loss_rec(out["R"], out["L"], image, cfg, out.get("sigma")), "L2": loss_anchor(out["R"], out["F"], cfg),
+           "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg, out)}
+    if cfg.edge_keep:
+        res["L5"] = loss_edge_keep(out["R"], cfg, out)
+    return res
 
 
 def total_loss(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
     if cfg.w4 is None:
         raise ValueError("cfg.w4 is not set: run balance.set_w4(...) first (decision 8b), or pass --w4")
     raw = raw_terms(out, image, cfg)
-    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4}
+    if cfg.edge_keep and cfg.w5 is None:
+        raise ValueError("cfg.w5 is not set: run balance.set_w5(...) first, or pass --w5")
+    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4, "L5": cfg.w5}
     res = {"L_total": sum(w[k] * v for k, v in raw.items())}
     res.update({k: v.detach() for k, v in raw.items()})
     return res

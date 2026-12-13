@@ -123,3 +123,13 @@ The script prints: share of pixels in M; mean luma gradient inside M for R_start
 Parameters 119,656 (default 128,872). The last convolution stays zero-initialised, so training still starts at the start state.
 It is a KAN-style block, not a full KAN-conv (a spline on every kernel element would need about 5x the parameters of this layer).
 Test plan (fixed in advance): resize 256, cosine, 30 epochs, split loss, all 485 images, seeds 42 / 43 / 44 for both the baseline and the KAN-lite model; keep it only if the mean gain over the three seeds is clearly larger than the seed spread.
+
+
+## Loss 5: edge keeping (switch, off by default)
+
+`--edge_keep true`. Luma Y = BT.601 luma, g = |difference to the right / lower neighbour|, tau = r_smooth_c * sigma_hat * F / L0 (the noise scale of tanh-TV / split), M = 1 where g(Y_start) > tau.
+L5 = sum over M of relu(g(Y_start) - g(Y)) / (number of pixels in M), both directions together. Only a lost edge costs; a stronger edge is free. Y_start, M and tau carry no gradient.
+At R = R_start the term and its gradient are exactly 0 (relu, not clamp), so the start state stays a rest point.
+Weight (rule fixed in advance, `balance.set_w5`): 8b cannot be used (zero gradient at the start). At R_start blurred with a Gaussian of sigma 1, set w5 = w4 * |grad L4| / |grad L5| (needs w4). Stored in config.json.
+Why: on eval15 the model keeps 63 % of the strong luma edge strength of R_start (reference 80 %), and when that fell to 43 % (Lorentzian luma) SSIM(RGB) fell by 0.008.
+Test plan and gate (fixed before running): resize 256, cosine, 30 epochs, split loss, seeds 42/43/44, against the baseline mean 19.568 / 0.7597; keep only if the mean SSIM(RGB) gain is above 0.005 and the mean PSNR(RGB) loss is below 0.05 dB.

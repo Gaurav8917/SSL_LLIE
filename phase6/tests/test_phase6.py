@@ -678,6 +678,43 @@ def test_kan_lite_bottleneck_shape_params_start_and_default():
         raise AssertionError("unknown bot_block accepted")
 
 
+def test_edge_keep_hand_value_rest_point_and_weight_rule():
+    from phase6.balance import set_w4, set_w5
+    from phase6.losses import _edge_keep, loss_edge_keep
+    # by hand: one row, Ys = 0, 0.5, 0.5, 1.0 -> g(Ys) = 0.5, 0, 0.5 ; tau = 0.2 everywhere -> M = 1, 0, 1 (the middle difference is below tau)
+    Ys = torch.tensor([[[[0.0, 0.5, 0.5, 1.0]]]]).repeat(1, 1, 2, 1)                  # rows identical: the vertical differences are 0 and never in M
+    tau = torch.full((1, 1, 2, 4), 0.2)
+    Y = torch.tensor([[[[0.0, 0.3, 0.3, 0.4]]]]).repeat(1, 1, 2, 1)                  # g(Y) = 0.3, 0, 0.1 -> lost: 0.2 and 0.4
+    got = float(_edge_keep(Y, Ys, tau))
+    assert abs(got - (0.2 + 0.4) * 2 / 4) < 1e-6, got                                 # sum over 2 rows = 1.2, divided by the 4 pixels in M
+    assert float(_edge_keep(Ys, Ys, tau)) == 0.0                                      # R = R_start: nothing lost
+    assert float(_edge_keep(Ys * 3.0, Ys, tau)) == 0.0                                # stronger edges cost nothing
+    # gradient is 0 at exact equality (the start state is a rest point), and pulls the lost edge back when it is lost
+    x = Ys.clone().requires_grad_(True)
+    _edge_keep(x, Ys, tau).backward()
+    assert float(x.grad.abs().max()) == 0.0
+    x = Y.clone().requires_grad_(True)
+    _edge_keep(x, Ys, tau).backward()
+    assert float(x.grad[0, 0, 0, 1]) < 0 < float(x.grad[0, 0, 0, 0])                  # raises x[1] - x[0] (the lost edge between pixels 0 and 1)
+    # in the loss: R = R_start gives 0; the switch adds L5; w5 must be set; the weight rule gives a finite positive number
+    cfg = Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0, edge_keep=True)
+    x = dark_image(2); st = build_start(x, cfg)
+    assert float(loss_edge_keep(st["R_start"], cfg, st)) == 0.0
+    assert "L5" in raw_terms({**st, "R": st["R_start"], "L": st["L_start"]}, x, cfg)
+    assert "L5" not in raw_terms({**st, "R": st["R_start"], "L": st["L_start"]}, x, Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0))
+    try:
+        total_loss({**st, "R": st["R_start"], "L": st["L_start"]}, x, cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("edge_keep without w5 accepted")
+    set_w4(x, cfg, verbose=False)
+    w5 = set_w5(x, cfg, verbose=False)
+    assert w5 > 0 and math.isfinite(w5)
+    assert float(total_loss({**st, "R": st["R_start"], "L": st["L_start"]}, x, cfg)["L5"]) == 0.0
+    assert Phase6Config().edge_keep is False and Phase6Config().w5 is None
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

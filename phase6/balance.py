@@ -9,11 +9,12 @@ gradient of constant size, so this shows how strong each term pulls on a state t
 import torch
 
 from .config import Phase6Config
-from .losses import raw_terms
-from .model import project_st
+from .losses import loss_edge_keep, loss_R_smooth, raw_terms
+from .model import gaussian_blur, project_st
 from .prep import build_start
 
-W_OF = lambda cfg: {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4 if cfg.w4 is not None else 1.0}
+W_OF = lambda cfg: {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4 if cfg.w4 is not None else 1.0,
+                    "L5": cfg.w5 if cfg.w5 is not None else 1.0}
 
 
 def term_gradient_norms(image: torch.Tensor, cfg: Phase6Config, perturb: bool = False, seed: int = 0) -> dict:
@@ -69,3 +70,29 @@ def report(images: torch.Tensor, cfg: Phase6Config):
         print(f"[balance] {name}: raw |grad| " + " ".join(f"{k}={g[k]:.3e}" for k in g))
         print(f"[balance] {name}: weighted   " + " ".join(f"{k}={wg[k]:.3e}" for k in wg) + f"   max/min = {ratio:.1f}")
     print(f"[balance] w4 = {cfg.w4:.4f} (fixed from now on)  w1={cfg.w1} w2={cfg.w2} w3={cfg.w3}")
+
+
+def set_w5(images: torch.Tensor, cfg: Phase6Config, sigma: float = 1.0, batch: int = 8, verbose: bool = True) -> float:
+    """Weight of Loss 5 (edge keeping). L5 is exactly 0 at the start state (R = R_start), so the 8b rule cannot be used there.
+    Rule fixed in advance: evaluate at a damaged state, R_start blurred with a Gaussian of `sigma` (1.0) pixel per channel, and set
+        w5 = w4 * |grad_R L4| / |grad_R L5|      (L2 norm of the gradient w.r.t. R of the batch-mean loss, averaged over batches)
+    so that w5 * L5 and w4 * L4 pull with the same gradient norm there. Needs cfg.w4. Stores and returns w5."""
+    if cfg.w4 is None:
+        raise RuntimeError("set_w4 first: w5 is defined relative to w4")
+    n4, n5, k = 0.0, 0.0, 0
+    for i in range(0, images.shape[0], batch):
+        st = build_start(images[i:i + batch], cfg)
+        R = gaussian_blur(st["R_start"], sigma).detach().requires_grad_(True)
+        out = {**st}
+        g4 = torch.autograd.grad(loss_R_smooth(R, cfg, out), R)[0]
+        g5 = torch.autograd.grad(loss_edge_keep(R, cfg, out), R)[0]
+        n4 += float(g4.norm())
+        n5 += float(g5.norm())
+        k += 1
+    n4, n5 = n4 / k, n5 / k
+    if not (n4 > 0 and n5 > 0):
+        raise RuntimeError(f"cannot balance Loss 5: gradient norms L4={n4:.3e}, L5={n5:.3e} at the blurred start")
+    cfg.w5 = float(cfg.w4 * n4 / n5)
+    if verbose:
+        print(f"[balance] Loss 5 at R_start blurred (sigma {sigma}): |grad L4|={n4:.3e} |grad L5|={n5:.3e} -> w5 = {cfg.w5:.4f} (fixed from now on)")
+    return cfg.w5

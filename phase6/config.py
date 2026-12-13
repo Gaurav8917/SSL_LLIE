@@ -53,6 +53,8 @@ class Phase6Config:
     detail_sigma: float = 2.0          # [fixed before looking] Gaussian scale (pixels) that separates fine detail from the smooth part
     out_bound: Optional[float] = None  # [diagnostic switch; None = unbounded, as agreed] corrections d = b * tanh(d_raw / b)
     w4: Optional[float] = None   # [8b] None = calculated once from the start-state gradients, then fixed
+    edge_keep: bool = False      # [switch, default off = the agreed design] Loss 5: keep the strong luma edges of R_start (mask M: gradient > tau = r_smooth_c * sigma_hat * F / L0)
+    w5: Optional[float] = None   # [rule fixed in advance] None = calculated once (balance.set_w5): at R_start blurred with a Gaussian of sigma 1, w5 * |grad L5| = w4 * |grad L4|
     balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state
     balance_images: int = 32     # [interim] number of training images used for that calculation
 

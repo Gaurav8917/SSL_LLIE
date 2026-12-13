@@ -147,7 +147,12 @@ def main():
     elif val_names:
         val_set = (NativeDataset(args.train_dir, val_names) if native else NamedLowDataset(args.train_dir, val_names, args.patch_size))
         print("NOTE: no --train_high_dir, so no PSNR is shown. best.pth is still chosen label-free.")
-    show_name = args.show_image or (val_names[0] if val_names else None)
+    show_name = args.show_image or (val_names[0] if val_names else (train_names[0] if train_names else None))
+    show_set = val_set
+    if show_set is None and show_name and args.train_high_dir:          # no validation split (val_count 0): the panel shows a TRAINING image, with its reference
+        show_set = (NativeDataset(args.train_dir, [show_name], args.train_high_dir) if native
+                    else NamedPairDataset(args.train_dir, args.train_high_dir, [show_name], args.patch_size))
+        print(f"NOTE: no validation split, so the panel shows the training image {show_name} (not an unseen image).")
 
     if cfg.w4 is None:                                    # decision 8b: from the exact start state of training images, then fixed
         n = min(cfg.balance_images, len(train_set))
@@ -206,11 +211,11 @@ def main():
         with open(log_path, "a") as fh:
             fh.write(line + "\n")
         save_checkpoint(os.path.join(args.out_dir, "last.pth"), model, optimizer, epoch + 1, {"best_val_loss": best_val})
-        if show_name and val_set is not None and (epoch + 1) % args.show_every == 0:
+        if show_name and show_set is not None and (epoch + 1) % args.show_every == 0:
             rows = [(f"current model (epoch {epoch + 1})", model)]
             if best_model is not None:
                 rows.append((f"best-so-far by validation loss (epoch {best_epoch})", best_model))
-            show_panel(rows, val_set, show_name, args.out_dir, epoch + 1, device)
+            show_panel(rows, show_set, show_name, args.out_dir, epoch + 1, device)
         if (epoch + 1) % args.save_every == 0:
             save_checkpoint(os.path.join(args.out_dir, f"epoch_{epoch + 1:03d}.pth"), model, optimizer, epoch + 1)
 

@@ -90,3 +90,9 @@ over-corrects that scene (white tissue becomes blue). Not measured how many of t
 `--r_smooth split`: L4 = plain TV of the two chroma channels (B - Y, R - Y; mean of the two) + tanh_tv of the luma Y = 0.299 R + 0.587 G + 0.114 B
 (same c = 4 sigma_hat F / L0, weights 1 : 1, one w4 from the 8b rule). Reason: chroma is already at the reference level, luma is over-smoothed.
 Only synthetic checks so far (tests; 2-epoch CPU run trains, w4 = 0.1071 on synthetic images). Nothing measured on LOL.
+
+## Training without a validation split (`--val_count 0`)
+Trains on all images of `--train_dir` (standard LOL protocol: all 485 of our485, test on eval15). No validation loss, so no `best.pth` and no PSNR lines;
+use `last.pth` (on the 435-image runs the last epoch was within 0.01 dB of the best one on validation, seed 42: 18.059 vs 18.055). The panel every `--show_every`
+epochs then shows a TRAINING image (`--show_image NAME`, default the first training image), with its reference; it is not an unseen image.
+The base code trains 120 epochs, batch 16, images resized to 256x256, no augmentation (basepaper/README.md, config.py).

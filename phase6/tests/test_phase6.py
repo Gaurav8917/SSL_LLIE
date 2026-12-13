@@ -812,6 +812,41 @@ def test_sc_attention_hand_values_params_start_and_default():
     assert Phase6Config().attention == "none"
 
 
+def test_coherence_gate_values_switch_default_and_balance():
+    from phase6.losses import structure_coherence
+    g = torch.Generator().manual_seed(3)
+    xs = torch.arange(64.0).view(1, 1, 1, 64).expand(1, 1, 64, 64)
+    stripes = 0.5 + 0.1 * torch.sin(0.6 * xs)
+    noise = 0.5 + 0.02 * torch.randn(1, 1, 64, 64, generator=g)
+    floor = torch.full((1, 1, 64, 64), 0.02)
+    c_st, c_no = structure_coherence(stripes, floor).mean(), structure_coherence(noise, floor).mean()
+    assert float(c_st) > 0.7 and float(c_no) < 0.2, (float(c_st), float(c_no))          # one direction -> high; noise -> low
+    assert float(structure_coherence(stripes, torch.full_like(floor, 10.0)).max()) < 0.01   # gradient energy far below the floor -> nothing trusted
+    assert float(structure_coherence(stripes, floor).max()) <= 1.0
+    # gate off = the original form exactly; gate on: the luma smoothing is weaker (a <= 1) and the chroma part is unchanged
+    base = dict(target="arctan", r_smooth="split", rec_tol=4.0)
+    x = dark_image(2); cfg0 = Phase6Config(**base); cfg1 = Phase6Config(**base, smooth_gate="coherence")
+    st = build_start(x, cfg0)
+    R = (st["R_start"] + 0.02 * torch.randn(st["R_start"].shape, generator=g)).clamp(0, 1)
+    l0, l1 = float(loss_R_smooth(R, cfg0, st)), float(loss_R_smooth(R, cfg1, st))
+    assert l1 < l0 and l1 > 0, (l0, l1)
+    assert Phase6Config().smooth_gate == "none" and Phase6Config().gate_sigma == 2.0
+    # the gate carries no gradient of its own: the gradient w.r.t. R exists, is finite, and the gate does not depend on R
+    Rg = R.clone().requires_grad_(True)
+    loss_R_smooth(Rg, cfg1, st).backward()
+    assert torch.isfinite(Rg.grad).all() and float(Rg.grad.abs().sum()) > 0
+    for bad in (dict(base, smooth_gate="x"), dict(target="arctan", r_smooth="tanh_tv", rec_tol=4.0, smooth_gate="coherence")):
+        try:
+            loss_R_smooth(R, Phase6Config(**bad), st)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {bad}")
+    # w4 (rule 8b) is recomputed from the gated L4 and stays finite and positive
+    cfg2 = Phase6Config(**base, smooth_gate="coherence")
+    assert set_w4(x, cfg2, verbose=False) > 0 and math.isfinite(cfg2.w4)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

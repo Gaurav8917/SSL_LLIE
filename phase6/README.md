@@ -177,3 +177,15 @@ Disclosure for the paper: eval15 was monitored every epoch; exposure hold, Loss 
 `--attention sc`: a simplified spatial-channel attention block (S2UNet's ID-module form: out = x * Wc * Ws; Wc = channel MLP on global average, C -> C/4 -> C, sigmoid; Ws = one 7x7 conv C -> 1, sigmoid) after each encoder level (12, 24, 48 channels) and after the bottleneck (48). Written from the description in the paper. +9,301 parameters (138,173 in total, against 128,872; the S2UNet reimplementation has 148,684). The last convolution stays zero-initialised, so training still starts at the start state.
 Why: the paper's own ablation shows -1.21 dB PSNR without attention (inside its own model; no promise for ours).
 Test plan and gate (fixed before running): seed 42 only first; resize 256, cosine, 30 epochs, split loss, edge_keep on; scored with hold at native AND at 256, against the same seed without attention (native 20.107 / 0.7696, 256 20.237 / 0.8085). Keep only if PSNR(RGB) gains >= 0.10 dB at both resolutions and SSIM(RGB) does not fall by more than 0.002 at either. Then 3 seeds.
+
+## Coherence-gated smoothness (`--smooth_gate coherence`, option C; 2026-12-13)
+Why (measured, eval15, authors' protocol, exposure matched to the reference as a diagnostic): the remaining gap to S2UNet is achromatic spatial error
+(luma energy 0.01047 vs 0.00708); 85% of the error lies below the 90th percentile of the reference's gradient; our medium band keeps 0.60 of the reference
+gradient (S2UNet 0.70). Colour (saturation oracle -0.14 dB / +0.002 SSIM) and exposure (both models lose >3 dB, equally) are not where S2UNet is better.
+Guess, not verified: the luma part of Loss 4 removes real fine detail together with grain.
+Change: the luma tanh-TV of Loss 4 (`split`) is weighted per pixel by a = 1 - coherence of the structure tensor of the luma of R_start (detached).
+`structure_coherence`: central differences, J = Gaussian(gate_sigma 2) of [gx^2, gx gy; gx gy, gy^2], coh = sqrt((Jxx-Jyy)^2 + 4 Jxy^2) / (Jxx + Jyy + floor^2),
+floor = sigma_hat * F / L0 (the amplified noise, c / r_smooth_c). The chroma TV is unchanged. Default off. w4 (rule 8b) and w5 are recomputed from the gated L4.
+Measurement first (no training, `diag_coherence`; reference only names the bands): go on only if the mean gate in the reference's median-90% band is at least
+0.10 lower than in its below-median band. Then ONE seed-42 run, scored with `eval_official`: keep only if PSNR rises >= 0.10 dB and SSIM >= 0.005 over
+edge-keep + hold seed 42 (20.0997 / 0.7664). Not verified: all of this on real data.

@@ -48,14 +48,33 @@ def loss_L_smooth(L, R, cfg: Phase6Config):
     return (lx * torch.exp(-cfg.theta * gx)).mean() + (ly * torch.exp(-cfg.theta * gy)).mean()
 
 
-def _tanh_tv(R, c):
+def _tanh_tv(R, c, a=None):
     """mean( c * tanh(|dx R| / c) ) + mean( c * tanh(|dy R| / c) ); c (B,1,H,W) is averaged over the two pixels of each difference.
-    For |d| << c this is the total variation (gradient 1); for |d| >> c the pull fades to 0, so strong edges are not flattened."""
+    For |d| << c this is the total variation (gradient 1); for |d| >> c the pull fades to 0, so strong edges are not flattened.
+    a (B,1,H,W) in [0,1], optional: a per-pixel weight of every term (also averaged over the two pixels); None = 1 (the original form)."""
     cx = 0.5 * (c[..., :, 1:] + c[..., :, :-1])
     cy = 0.5 * (c[..., 1:, :] + c[..., :-1, :])
     dx = (R[..., :, 1:] - R[..., :, :-1]).abs()
     dy = (R[..., 1:, :] - R[..., :-1, :]).abs()
-    return (cx * torch.tanh(dx / cx)).mean() + (cy * torch.tanh(dy / cy)).mean()
+    tx, ty = cx * torch.tanh(dx / cx), cy * torch.tanh(dy / cy)
+    if a is not None:
+        tx = tx * 0.5 * (a[..., :, 1:] + a[..., :, :-1])
+        ty = ty * 0.5 * (a[..., 1:, :] + a[..., :-1, :])
+    return tx.mean() + ty.mean()
+
+
+def structure_coherence(Y, floor, sigma=2.0):
+    """Coherence of the structure tensor of the luma map Y (B,1,H,W), in [0, 1]. Reference-free; detached by the caller.
+    gx, gy = central differences / 2; J = Gaussian(sigma) of [gx^2, gx gy; gx gy, gy^2];  coh = sqrt((Jxx - Jyy)^2 + 4 Jxy^2) / (Jxx + Jyy + floor^2).
+    1 = one clear direction (edge, stripe), 0 = no preferred direction (noise) or gradient energy below the noise floor.
+    `floor` (B,1,H,W) is the noise level in gradient units (here sigma_hat * F / L0 = the amplified noise, c / r_smooth_c): below it nothing is trusted."""
+    from .model import gaussian_blur
+    P = Fn.pad(Y, (1, 1, 1, 1), mode="replicate")
+    gx = 0.5 * (P[..., 1:-1, 2:] - P[..., 1:-1, :-2])
+    gy = 0.5 * (P[..., 2:, 1:-1] - P[..., :-2, 1:-1])
+    jxx, jyy, jxy = gaussian_blur(gx * gx, sigma), gaussian_blur(gy * gy, sigma), gaussian_blur(gx * gy, sigma)
+    num = torch.sqrt(((jxx - jyy) ** 2 + 4.0 * jxy ** 2).clamp_min(0.0))
+    return (num / (jxx + jyy + floor ** 2).clamp_min(1e-12)).clamp(0.0, 1.0)
 
 
 def _lorentz_tv(R, c):
@@ -75,7 +94,7 @@ def _amplified_noise_scale(cfg: Phase6Config, out: dict):
     return (cfg.r_smooth_c * out["sigma"].view(-1, 1, 1, 1) * out["F"] / out["L0"].clamp_min(cfg.eps_div)).detach().clamp_min(1e-6)
 
 
-def _split_smooth(R, c, luma="tanh"):
+def _split_smooth(R, c, luma="tanh", a=None):
     """Plain TV of the two chroma channels (B - Y, R - Y; mean over the two) + tanh_tv (luma="tanh") or Lorentzian TV (luma="lorentz") of the
     luma Y (0.299 R + 0.587 G + 0.114 B); weights 1 : 1."""
     Y = 0.299 * R[:, :1] + 0.587 * R[:, 1:2] + 0.114 * R[:, 2:3]
@@ -83,7 +102,7 @@ def _split_smooth(R, c, luma="tanh"):
     tv_c = (C[..., :, 1:] - C[..., :, :-1]).abs().mean() + (C[..., 1:, :] - C[..., :-1, :]).abs().mean()
     if luma == "lorentz":
         return tv_c + _lorentz_tv(Y, c)
-    return tv_c + _tanh_tv(Y, c)
+    return tv_c + _tanh_tv(Y, c, a)
 
 
 def _edge_keep(Y, Ys, tau):
@@ -121,12 +140,21 @@ def loss_bright_keep(R, cfg: Phase6Config, out: dict):
 
 
 def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
+    if cfg.smooth_gate not in ("none", "coherence"):
+        raise ValueError(f"unknown smooth_gate {cfg.smooth_gate!r} (use 'none' or 'coherence')")
+    if cfg.smooth_gate != "none" and cfg.r_smooth != "split":
+        raise ValueError("smooth_gate needs r_smooth='split'")
     if cfg.r_smooth == "tv":        # diagnostic: plain total variation, mean |dx R| + mean |dy R| over all channels (no weight, no normalisation)
         return (R[..., :, 1:] - R[..., :, :-1]).abs().mean() + (R[..., 1:, :] - R[..., :-1, :]).abs().mean()
     if cfg.r_smooth == "tanh_tv":   # c = r_smooth_c * sigma_hat * F / max(L0, eps): the input noise as the pipeline amplifies it (an approximation), detached
         return _tanh_tv(R, _amplified_noise_scale(cfg, out))
     if cfg.r_smooth == "split":     # chroma: plain TV; luma: tanh_tv with the same c
-        return _split_smooth(R, _amplified_noise_scale(cfg, out))
+        c = _amplified_noise_scale(cfg, out)
+        a = None
+        if cfg.smooth_gate == "coherence":      # luma smoothing weight 1 - coherence of R_start (detached): less smoothing where the structure is coherent
+            Ys = (0.299 * out["R_start"][:, :1] + 0.587 * out["R_start"][:, 1:2] + 0.114 * out["R_start"][:, 2:3]).detach()
+            a = 1.0 - structure_coherence(Ys, c / cfg.r_smooth_c, cfg.gate_sigma).detach()
+        return _split_smooth(R, c, a=a)
     if cfg.r_smooth == "split_lor":  # chroma: plain TV; luma: Lorentzian TV with the same c (weak force on tiny gradients)
         return _split_smooth(R, _amplified_noise_scale(cfg, out), luma="lorentz")
     if cfg.r_smooth != "xexp":

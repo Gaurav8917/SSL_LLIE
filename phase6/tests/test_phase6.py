@@ -715,6 +715,41 @@ def test_edge_keep_hand_value_rest_point_and_weight_rule():
     assert Phase6Config().edge_keep is False and Phase6Config().w5 is None
 
 
+def test_bright_keep_hand_value_rest_point_and_weight_rule():
+    from phase6.balance import set_w4, set_w6
+    from phase6.losses import loss_bright_keep
+    cfg = Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0, bright_keep=True)
+    x = dark_image(2); st = build_start(x, cfg)
+    Rs = st["R_start"]
+    assert float(loss_bright_keep(Rs, cfg, st)) == 0.0                                  # R = R_start: nothing to hold
+    # by hand: grey R_start at 0.2 and R at 0.5 / 0.3 in the two images -> luma means differ by 0.3 and 0.1 -> (0.09 + 0.01) / 2
+    st2 = {"R_start": torch.full((2, 3, 4, 4), 0.2)}
+    R = torch.cat([torch.full((1, 3, 4, 4), 0.5), torch.full((1, 3, 4, 4), 0.3)])
+    assert abs(float(loss_bright_keep(R, cfg, st2)) - 0.05) < 1e-5
+    x_ = Rs.clone().requires_grad_(True)                                                # gradient 0 at the start (rest point)
+    loss_bright_keep(x_, cfg, st).backward()
+    assert float(x_.grad.abs().max()) == 0.0
+    x_ = (Rs + 0.1).requires_grad_(True)                                                # too bright -> the gradient pushes it down (positive grad)
+    loss_bright_keep(x_, cfg, st).backward()
+    assert float(x_.grad.min()) > 0
+    # a darker/brighter local pattern with the same mean costs nothing
+    pat = Rs.clone(); pat[:, :, :, ::2] += 0.05; pat[:, :, :, 1::2] -= 0.05
+    assert float(loss_bright_keep(pat, cfg, st)) < 1e-9
+    assert "L6" in raw_terms({**st, "R": Rs, "L": st["L_start"]}, x, cfg)
+    assert "L6" not in raw_terms({**st, "R": Rs, "L": st["L_start"]}, x, Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0))
+    try:
+        total_loss({**st, "R": Rs, "L": st["L_start"]}, x, cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("bright_keep without w6 accepted")
+    set_w4(x, cfg, verbose=False)
+    w6 = set_w6(x, cfg, verbose=False)
+    assert w6 > 0 and math.isfinite(w6)
+    assert float(total_loss({**st, "R": Rs, "L": st["L_start"]}, x, cfg)["L6"]) == 0.0
+    assert Phase6Config().bright_keep is False and Phase6Config().w6 is None
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

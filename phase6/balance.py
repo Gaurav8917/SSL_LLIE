@@ -9,12 +9,13 @@ gradient of constant size, so this shows how strong each term pulls on a state t
 import torch
 
 from .config import Phase6Config
-from .losses import loss_edge_keep, loss_R_smooth, raw_terms
+from .losses import loss_bright_keep, loss_edge_keep, loss_R_smooth, raw_terms
 from .model import gaussian_blur, project_st
 from .prep import build_start
 
 W_OF = lambda cfg: {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4 if cfg.w4 is not None else 1.0,
-                    "L5": cfg.w5 if cfg.w5 is not None else 1.0}
+                    "L5": cfg.w5 if cfg.w5 is not None else 1.0,
+                    "L6": cfg.w6 if cfg.w6 is not None else 1.0}
 
 
 def term_gradient_norms(image: torch.Tensor, cfg: Phase6Config, perturb: bool = False, seed: int = 0) -> dict:
@@ -96,3 +97,30 @@ def set_w5(images: torch.Tensor, cfg: Phase6Config, sigma: float = 1.0, batch: i
     if verbose:
         print(f"[balance] Loss 5 at R_start blurred (sigma {sigma}): |grad L4|={n4:.3e} |grad L5|={n5:.3e} -> w5 = {cfg.w5:.4f} (fixed from now on)")
     return cfg.w5
+
+
+def set_w6(images: torch.Tensor, cfg: Phase6Config, shift: float = 0.05, batch: int = 8, verbose: bool = True) -> float:
+    """Weight of Loss 6 (brightness keeping). L6 is exactly 0 at R = R_start, so the 8b rule cannot be used there.
+    Rule fixed in advance: evaluate L6 at R_start shifted up by `shift` (0.05 = 5% of full range, all channels), and set
+        w6 = w4 * |grad_R L4| / |grad_R L6|      (L4 taken at the exact start state; L2 norm of the batch-mean-loss gradient w.r.t. R, averaged over batches)
+    so that w6 * L6 and w4 * L4 pull with the same gradient norm. Needs cfg.w4. Stores and returns w6."""
+    if cfg.w4 is None:
+        raise RuntimeError("set_w4 first: w6 is defined relative to w4")
+    n4, n6, k = 0.0, 0.0, 0
+    for i in range(0, images.shape[0], batch):
+        st = build_start(images[i:i + batch], cfg)
+        out = {**st}
+        R4 = st["R_start"].detach().clone().requires_grad_(True)
+        g4 = torch.autograd.grad(loss_R_smooth(R4, cfg, out), R4)[0]
+        R6 = (st["R_start"].detach() + shift).requires_grad_(True)
+        g6 = torch.autograd.grad(loss_bright_keep(R6, cfg, out), R6)[0]
+        n4 += float(g4.norm())
+        n6 += float(g6.norm())
+        k += 1
+    n4, n6 = n4 / k, n6 / k
+    if not (n4 > 0 and n6 > 0):
+        raise RuntimeError(f"cannot balance Loss 6: gradient norms L4={n4:.3e}, L6={n6:.3e}")
+    cfg.w6 = float(cfg.w4 * n4 / n6)
+    if verbose:
+        print(f"[balance] Loss 6 at R_start + {shift}: |grad L4|={n4:.3e} |grad L6|={n6:.3e} -> w6 = {cfg.w6:.4f} (fixed from now on)")
+    return cfg.w6

@@ -133,3 +133,12 @@ At R = R_start the term and its gradient are exactly 0 (relu, not clamp), so the
 Weight (rule fixed in advance, `balance.set_w5`): 8b cannot be used (zero gradient at the start). At R_start blurred with a Gaussian of sigma 1, set w5 = w4 * |grad L4| / |grad L5| (needs w4). Stored in config.json.
 Why: on eval15 the model keeps 63 % of the strong luma edge strength of R_start (reference 80 %), and when that fell to 43 % (Lorentzian luma) SSIM(RGB) fell by 0.008.
 Test plan and gate (fixed before running): resize 256, cosine, 30 epochs, split loss, seeds 42/43/44, against the baseline mean 19.568 / 0.7597; keep only if the mean SSIM(RGB) gain is above 0.005 and the mean PSNR(RGB) loss is below 0.05 dB.
+
+
+## Loss 6: brightness keeping (switch, off by default)
+
+`--bright_keep true`. L6 = mean over the batch of (mean BT.601 luma of R - mean BT.601 luma of R_start)^2, per image; R_start carries no gradient. Reference-free: it holds the formula's exposure and only removes the network's own brightness drift. Local patterns with the same mean cost nothing.
+At R = R_start the term and its gradient are exactly 0, so the start state stays a rest point.
+Weight (rule fixed in advance, `balance.set_w6`): at R_start shifted up by +0.05 (all channels), set w6 = w4 * |grad L4 at R_start| / |grad L6|. Stored in config.json.
+Why: `diag_exposure` showed the network lifts mean luma by +0.028 (R_start 0.468 -> R 0.496; reference 0.453), in all 15 eval15 images; `diag_rescale` (R rescaled per image to R_start's mean luma, no training) gave PSNR(RGB) 19.588 -> 20.049 and SSIM(RGB) 0.7611 -> 0.7638 for the seed-42 baseline model.
+Test plan and gate (fixed before running): resize 256, cosine, 30 epochs, split loss, seeds 42/43/44, against the baseline mean 19.568 / 0.7597; keep only if the mean PSNR(RGB) gain is above 0.30 dB and the mean SSIM(RGB) is not below 0.7577. Afterwards run `diag_rescale` on one L6 model: if L6 works, the rescale gain should be close to 0.

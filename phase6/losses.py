@@ -110,6 +110,16 @@ def loss_edge_keep(R, cfg: Phase6Config, out: dict):
     return _edge_keep(luma(R), luma(out["R_start"]).detach(), tau)
 
 
+def loss_bright_keep(R, cfg: Phase6Config, out: dict):
+    """Loss 6: per image (mean BT.601 luma of R - mean BT.601 luma of R_start)^2, averaged over the batch. R_start is detached.
+    Exactly 0 and zero gradient at R = R_start (a rest point). Reference-free: it only holds the formula's exposure."""
+    if out is None or "R_start" not in out:
+        raise ValueError("loss_bright_keep needs the start state (pass out=...)")
+    luma = lambda x: 0.299 * x[:, :1] + 0.587 * x[:, 1:2] + 0.114 * x[:, 2:3]
+    d = luma(R).mean(dim=(1, 2, 3)) - luma(out["R_start"]).detach().mean(dim=(1, 2, 3))
+    return (d ** 2).mean()
+
+
 def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
     if cfg.r_smooth == "tv":        # diagnostic: plain total variation, mean |dx R| + mean |dy R| over all channels (no weight, no normalisation)
         return (R[..., :, 1:] - R[..., :, :-1]).abs().mean() + (R[..., 1:, :] - R[..., :-1, :]).abs().mean()
@@ -129,6 +139,8 @@ def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
            "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg, out)}
     if cfg.edge_keep:
         res["L5"] = loss_edge_keep(out["R"], cfg, out)
+    if cfg.bright_keep:
+        res["L6"] = loss_bright_keep(out["R"], cfg, out)
     return res
 
 
@@ -138,7 +150,9 @@ def total_loss(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
     raw = raw_terms(out, image, cfg)
     if cfg.edge_keep and cfg.w5 is None:
         raise ValueError("cfg.w5 is not set: run balance.set_w5(...) first, or pass --w5")
-    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4, "L5": cfg.w5}
+    if cfg.bright_keep and cfg.w6 is None:
+        raise ValueError("cfg.w6 is not set: run balance.set_w6(...) first, or pass --w6")
+    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4, "L5": cfg.w5, "L6": cfg.w6}
     res = {"L_total": sum(w[k] * v for k, v in raw.items())}
     res.update({k: v.detach() for k, v in raw.items()})
     return res

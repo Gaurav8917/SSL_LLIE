@@ -55,6 +55,8 @@ class Phase6Config:
     w4: Optional[float] = None   # [8b] None = calculated once from the start-state gradients, then fixed
     edge_keep: bool = False      # [switch, default off = the agreed design] Loss 5: keep the strong luma edges of R_start (mask M: gradient > tau = r_smooth_c * sigma_hat * F / L0)
     w5: Optional[float] = None   # [rule fixed in advance] None = calculated once (balance.set_w5): at R_start blurred with a Gaussian of sigma 1, w5 * |grad L5| = w4 * |grad L4|
+    bright_keep: bool = False    # [switch, default off = the agreed design] Loss 6: keep the per-image mean luma of R equal to that of R_start (the formula's exposure); stops the network's brightness drift
+    w6: Optional[float] = None   # [rule fixed in advance] None = calculated once (balance.set_w6): w6 * |grad L6| = w4 * |grad L4| at the start state shifted up by +0.05 (5% of full range)
     balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state
     balance_images: int = 32     # [interim] number of training images used for that calculation
 

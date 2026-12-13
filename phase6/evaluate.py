@@ -23,12 +23,16 @@ def main():
     p.add_argument("--size", type=int, default=256, help="0 = native resolution")
     p.add_argument("--save_dir", default=None)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    p.add_argument("--out_color_balance", default=None, choices=[None, "none", "gray_world"],
+    p.add_argument("--out_color_balance", default=None, choices=[None, "none", "gray_world", "gray_world_luma"],
                    help="override the output colour balance stored in the run's config (None = use the stored value)")
+    p.add_argument("--out_detail", default=None, choices=[None, "none", "cored"],
+                   help="override the output detail step stored in the run's config (None = use the stored value)")
     a = p.parse_args()
     cfg = Phase6Config(**json.load(open(os.path.join(os.path.dirname(a.checkpoint), "config.json")))["phase6"])
     if a.out_color_balance is not None:
         cfg.out_color_balance = a.out_color_balance
+    if a.out_detail is not None:
+        cfg.out_detail = a.out_detail
     dev = torch.device(a.device)
     model = Phase6Net(cfg).to(dev)
     model.load_state_dict(torch.load(a.checkpoint, map_location=dev)["model"])

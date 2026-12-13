@@ -37,8 +37,13 @@ class Phase6Config:
     charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:
                                        # mean(max(|R*L - I| - rec_tol * sigma_hat, 0)); sigma_hat has the intensity scale of I
-    out_color_balance: str = "none"    # [output step, default off] "none" | "gray_world": enhance() scales each colour channel so the three
-                                       # channel means are equal (the overall mean is kept). Uses the output image only, no reference. Not used in training.
+    out_color_balance: str = "none"    # [output step, default off] "none" | "gray_world" | "gray_world_luma": enhance() scales each colour channel so the three
+                                       # channel means are equal (gray_world); gray_world_luma then rescales every pixel back to its own luma, so only the colour
+                                       # changes. Uses the output image only, no reference. Not used in training.
+    out_detail: str = "none"           # [output step, default off] "none" | "cored": enhance() adds the fine detail of R_start (R_start - gaussian(R_start, detail_sigma))
+                                       # to R, after removing everything below detail_k * sigma_hat * F / L0 (soft threshold). Image only, no reference. Not used in training.
+    detail_k: float = 4.0              # [fixed by reasoning, not tuned: same band as sigma_r = 4 * sigma_hat] noise threshold of out_detail, in units of sigma_hat
+    detail_sigma: float = 2.0          # [fixed before looking] Gaussian scale (pixels) that separates fine detail from the smooth part
     out_bound: Optional[float] = None  # [diagnostic switch; None = unbounded, as agreed] corrections d = b * tanh(d_raw / b)
     w4: Optional[float] = None   # [8b] None = calculated once from the start-state gradients, then fixed
     balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state

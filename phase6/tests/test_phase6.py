@@ -10,7 +10,7 @@ from phase5.filters import bilateral as bilateral_phase5
 from phase6.balance import set_w4, term_gradient_norms
 from phase6.config import Phase6Config
 from phase6.losses import loss_anchor, loss_L_smooth, loss_R_smooth, loss_rec, raw_terms, total_loss
-from phase6.model import Phase6Net, color_balance, project_st
+from phase6.model import Phase6Net, add_cored_detail, color_balance, gaussian_blur, project_st
 from phase6.prep import bilateral_map, build_start, immerkaer_sigma, max_rgb
 
 torch.manual_seed(0)
@@ -474,6 +474,55 @@ def test_gray_world_output_step():
     assert torch.allclose(gw.enhance(x), color_balance(base.enhance(x), "gray_world"))           # enhance() applies it, forward is unchanged
     assert torch.equal(gw(x)["R"], base(x)["R"])
     assert Phase6Config().out_color_balance == "none"                                           # default off
+
+
+def test_gray_world_luma_keeps_pixel_luma_and_colour_direction():
+    R = torch.rand(2, 3, 6, 7, generator=torch.Generator().manual_seed(9)) * 0.4 + 0.2          # no clipping expected
+    R[:, 1] += 0.15                                                                              # a colour cast, so gray_world really changes something
+    out, gw = color_balance(R, "gray_world_luma"), color_balance(R, "gray_world")
+    w = torch.tensor([65.481, 128.553, 24.966]).view(1, 3, 1, 1) / 255.0
+    assert ((out * w).sum(1) - (R * w).sum(1)).abs().max() < 1e-5                               # every pixel keeps its luma
+    assert (out - R).abs().max() > 1e-3                                                         # but the colour did change
+    cross = out[:, 0] * gw[:, 1] - out[:, 1] * gw[:, 0]                                          # same colour direction as gray_world at each pixel
+    assert cross.abs().max() < 1e-5
+    assert torch.equal(color_balance(R, "none"), R)
+    assert Phase6Config().out_color_balance == "none"
+
+
+def test_cored_detail_hand_computation_switches_and_default_off():
+    x = dark_image(2)
+    net = Phase6Net(Phase6Config(target="arctan"))
+    st = net(x)
+    cfg = net.cfg
+    # gaussian_blur: a constant image stays constant, and the weights sum to one
+    c = torch.full((1, 3, 9, 11), 0.37)
+    assert (gaussian_blur(c, 2.0) - c).abs().max() < 1e-6
+    # by hand: R + soft_threshold(R_start - blur(R_start), T), T = k * sigma * F / max(L0, eps)
+    Rh = st["R"].clamp(0, 1)
+    d = st["R_start"] - gaussian_blur(st["R_start"], cfg.detail_sigma)
+    T = cfg.detail_k * st["sigma"].view(-1, 1, 1, 1) * st["F"] / st["L0"].clamp_min(cfg.eps_div)
+    want = (Rh + torch.sign(d) * (d.abs() - T).clamp_min(0)).clamp(0, 1)
+    assert torch.allclose(add_cored_detail(Rh, st, cfg), want, atol=1e-7)
+    # a huge threshold removes all detail: the output is R; k = 0 keeps all of it
+    big = Phase6Config(target="arctan", detail_k=1e6)
+    assert torch.allclose(add_cored_detail(Rh, st, big), Rh, atol=1e-7)
+    zero = Phase6Config(target="arctan", detail_k=0.0)
+    assert torch.allclose(add_cored_detail(Rh, st, zero), (Rh + d).clamp(0, 1), atol=1e-6)
+    # enhance(): default off keeps the old output; "cored" adds the step; forward is unchanged; unknown mode is rejected
+    on = Phase6Net(Phase6Config(target="arctan", out_detail="cored")); on.load_state_dict(net.state_dict())
+    assert Phase6Config().out_detail == "none"
+    assert torch.allclose(net.enhance(x), Rh, atol=1e-7)
+    assert torch.allclose(on.enhance(x), add_cored_detail(Rh, on(x), on.cfg), atol=1e-7)
+    assert torch.equal(on(x)["R"], net(x)["R"])
+    both = Phase6Net(Phase6Config(target="arctan", out_detail="cored", out_color_balance="gray_world_luma")); both.load_state_dict(net.state_dict())
+    assert torch.allclose(both.enhance(x), color_balance(on.enhance(x), "gray_world_luma"), atol=1e-7)   # detail first, then colour
+    bad = Phase6Net(Phase6Config(target="arctan", out_detail="nope"))
+    try:
+        bad.enhance(x)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown out_detail accepted")
 
 
 if __name__ == "__main__":

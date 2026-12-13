@@ -5,6 +5,8 @@
     R = Pi_[0,1](R_start + dR),  L = Pi_[0,1](L_start + dL)       straight-through projection
 The enhanced image is R (not R * L).
 """
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
@@ -61,15 +63,46 @@ class SmallUNet(nn.Module):
         return self.out(x)[..., :h, :w]
 
 
+def _luma(x: torch.Tensor) -> torch.Tensor:
+    """BT.601 luma of an RGB image in [0, 1] (the weights the Y metric uses, without the +16 offset)."""
+    w = torch.tensor([65.481, 128.553, 24.966], device=x.device, dtype=x.dtype).view(1, 3, 1, 1) / 255.0
+    return (x * w).sum(dim=1, keepdim=True)
+
+
 def color_balance(R: torch.Tensor, mode: str = "none", eps: float = 1e-4) -> torch.Tensor:
     """Reference-free colour balance of the OUTPUT image. 'gray_world': channel c is scaled by mean_all / mean_c (per image), then clamped
-    to [0, 1]. The training forward pass does not use it."""
+    to [0, 1]. 'gray_world_luma': the same, then every pixel is rescaled so its luma is what it was before (only the colour changes), clamped.
+    The training forward pass does not use it."""
     if mode == "none":
         return R
-    if mode != "gray_world":
-        raise ValueError(f"unknown out_color_balance {mode!r} (use 'none' or 'gray_world')")
+    if mode not in ("gray_world", "gray_world_luma"):
+        raise ValueError(f"unknown out_color_balance {mode!r} (use 'none', 'gray_world' or 'gray_world_luma')")
     m = R.mean(dim=(2, 3), keepdim=True)
-    return (R * (m.mean(dim=1, keepdim=True) / m.clamp_min(eps))).clamp(0.0, 1.0)
+    G = (R * (m.mean(dim=1, keepdim=True) / m.clamp_min(eps))).clamp(0.0, 1.0)
+    if mode == "gray_world":
+        return G
+    return (G * (_luma(R) / _luma(G).clamp_min(eps))).clamp(0.0, 1.0)
+
+
+def gaussian_blur(t: torch.Tensor, sigma: float) -> torch.Tensor:
+    """Separable Gaussian (radius ceil(3 sigma), replicate padding) applied to every channel of (N, C, H, W)."""
+    r = int(math.ceil(3.0 * sigma))
+    x = torch.arange(-r, r + 1, device=t.device, dtype=t.dtype)
+    k = torch.exp(-x ** 2 / (2.0 * sigma ** 2))
+    k = k / k.sum()
+    n, c, h, w = t.shape
+    t = Fn.pad(t.reshape(n * c, 1, h, w), (r, r, r, r), mode="replicate")
+    t = Fn.conv2d(Fn.conv2d(t, k.view(1, 1, 1, -1)), k.view(1, 1, -1, 1))
+    return t.reshape(n, c, h, w)
+
+
+def add_cored_detail(R: torch.Tensor, st: dict, cfg: Phase6Config) -> torch.Tensor:
+    """Output step (reference-free): R + soft_threshold(R_start - gaussian(R_start), T) clamped to [0, 1], with the per-pixel noise threshold
+    T = detail_k * sigma_hat * F / max(L0, eps_div)  (F / L0 = how much the pipeline amplifies the input at that pixel; an approximation)."""
+    gain = st["F"] / st["L0"].clamp_min(cfg.eps_div)
+    T = cfg.detail_k * st["sigma"].view(-1, 1, 1, 1) * gain
+    d = st["R_start"] - gaussian_blur(st["R_start"], cfg.detail_sigma)
+    return (R + torch.sign(d) * (d.abs() - T).clamp_min(0.0)).clamp(0.0, 1.0)
 
 
 class Phase6Net(nn.Module):
@@ -93,5 +126,10 @@ class Phase6Net(nn.Module):
     @torch.no_grad()
     def enhance(self, image: torch.Tensor) -> torch.Tensor:
         """The enhanced image is R, not R * L."""
-        R = self(image)["R"].clamp(0.0, 1.0)
+        out = self(image)
+        R = out["R"].clamp(0.0, 1.0)
+        if self.cfg.out_detail == "cored":
+            R = add_cored_detail(R, out, self.cfg)             # detail first, then the colour step (the order that was measured)
+        elif self.cfg.out_detail != "none":
+            raise ValueError(f"unknown out_detail {self.cfg.out_detail!r} (use 'none' or 'cored')")
         return color_balance(R, self.cfg.out_color_balance)

@@ -50,3 +50,19 @@ On R_start, pixels with W < 0.05 are 19.8% of the pixels but 2.2% of the L4 valu
 in training; `evaluate.py --out_color_balance gray_world` applies it to a finished run. Measured without it in the code (3 seeds, `best.pth`, 50 validation images):
 PSNR(RGB) 17.959 / 17.670 / 17.678 -> 18.261 / 18.046 / 18.065, SSIM(RGB) +0.002. The G channel is about 7% too bright in all three seeds (median needed gain 0.93).
 Assumes the scene averages to grey, so it can hurt on scenes with a strong dominant colour.
+
+## Colour-only gray-world (`out_color_balance gray_world_luma`)
+Gray-world, then every pixel is rescaled back to its own BT.601 luma, so only the colour changes. Measured without it in the code
+(3 seeds, `best.pth`, 50 validation images, mean): none 17.769 / 0.7434 (Y 20.348 / 0.8043); gray_world 18.124 / 0.7455 (Y 20.142 / 0.7995);
+keep pixel luma 18.255 / 0.7491 (Y 20.346 / 0.8042). Plain gray_world lowers the Y metrics; the luma-keeping version does not.
+
+## Cored detail (`out_detail cored`)
+Diagnostic first (exposure-free luma, 3 seeds): the trained output R keeps only 32.5% of the reference's strong-edge gradient (R_start: 92.4%),
+fine-detail energy 0.0273 vs reference 0.0621 and R_start 0.0747; flat-area detail 0.0169 vs reference 0.0282 (R_start 0.0501 = grain).
+Detail is not hiding in L (L's fine-detail energy fell 0.1043 -> 0.0786). So the blur appears in training (TV on R).
+`enhance()` with `out_detail=cored` adds soft_threshold(R_start - gaussian(R_start, detail_sigma=2), T) to R, T = detail_k * sigma_hat * F / L0 (detail_k = 4,
+the same band as sigma_r; both constants fixed before looking, no other value tried), then clamps. T is an approximation of the amplified input noise. Image only, not used in training.
+Measured (3 seeds, mean, 50 validation images, with colour-only gray-world after it): 18.255 / 0.7491 (Y 20.346 / 0.8042) -> 18.347 / 0.7604 (Y 20.482 / 0.8171);
+edge kept 0.325 -> 0.439 (reference 1.000); flat-area detail 0.0169 -> 0.0173. Not verified: per-seed gains; behaviour on eval15.
+Same variant without coring (k = 0): edge kept 1.018 but flat detail 0.0518 and SSIM(RGB) 0.5885 (grain).
+`evaluate.py --out_color_balance gray_world_luma --out_detail cored` applies both to a finished run.

@@ -25,7 +25,13 @@ def _robust_mean(e, cfg):
     raise ValueError(f"unknown rec_loss {cfg.rec_loss!r}")
 
 
-def loss_rec(R, L, image, cfg=None):
+def loss_rec(R, L, image, cfg=None, sigma=None):
+    """L1 of R*L - I. With cfg.rec_tol set, an error smaller than rec_tol * sigma_hat (per image, the Immerkaer estimate, same
+    intensity scale as I) costs nothing: mean(max(|R*L - I| - rec_tol * sigma_hat, 0))."""
+    if cfg is not None and cfg.rec_tol is not None:
+        if sigma is None:
+            raise ValueError("rec_tol needs the per-image noise estimate sigma (B,)")
+        return ((R * L - image).abs() - cfg.rec_tol * sigma.view(-1, 1, 1, 1)).clamp_min(0.0).mean()
     return _robust_mean(R * L - image, cfg)
 
 
@@ -47,7 +53,7 @@ def loss_R_smooth(R, cfg: Phase6Config):
 
 
 def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
-    return {"L1": loss_rec(out["R"], out["L"], image, cfg), "L2": loss_anchor(out["R"], out["F"], cfg),
+    return {"L1": loss_rec(out["R"], out["L"], image, cfg, out.get("sigma")), "L2": loss_anchor(out["R"], out["F"], cfg),
             "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg)}
 
 

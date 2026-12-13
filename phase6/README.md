@@ -30,3 +30,12 @@ Diagnostics (4 val images): free per-pixel corrections lower the loss by 45% (so
 psi = 10 + (1 - mean(L0)) / mean(L0) per image (Eq. 7-8 of Singh & Bhandari 2025, checked on the PDF page).
 No-training comparison on the 50 validation images (resize 256, reference used for monitoring only): HE 15.200 dB / 0.5463,
 arctan 16.814 / 0.5909; start state exact on 99.99% of pixels with arctan (HE 98.45%). Not yet verified: behaviour after training.
+
+## L1 tolerance (`--rec_tol`)
+`--rec_tol t` makes L1 = mean(max(|R*L - I| - t * sigma_hat, 0)); sigma_hat is the per-image Immerkaer estimate (same intensity scale as I).
+Default None = plain L1. Chosen value D1: t = 4 (same band width as sigma_r = 4 * sigma_hat; a reasoned choice, not tuned).
+Why: no-training test on the 50 validation images (arctan target, w4 = 0.0291). With plain L1 the total loss was higher for every
+smoothed state than for the start state, although PSNR/SSIM were higher. Smoothing the colour ratios R0, renormalising to max channel 1 and
+multiplying by F (anchor kept): plain L1 delta +0.00037 / +0.00068 / +0.00108, with t = 4 delta -0.00023 / -0.00042 / -0.00052 (bilateral range 0.05 / 0.10 / 0.20),
+PSNR 16.866 / 16.934 / 17.032, SSIM 0.647 / 0.699 / 0.746 (start 16.814 / 0.5909). This says nothing about whether training reaches such states.
+w4 is unchanged by this switch (its rule uses L3 and L4 only), but the L1 gradient at the exact start is now 0.

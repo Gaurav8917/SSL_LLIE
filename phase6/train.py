@@ -163,7 +163,7 @@ def main():
     print(f"Device {device} | training images {len(train_set)} (validation split {len(val_names)}) | params {count_parameters(model):,}")
     print("Start: sigma_r = %.1f x sigma_hat (Immerkaer on max-RGB) | bilateral radius %d sigma_s %.1f | eps_div %.0e"
           % (cfg.sigma_k, cfg.bil_radius, cfg.bil_sigma_s, cfg.eps_div))
-    print(f"Switches: rec_loss={cfg.rec_loss} (eps {cfg.charb_eps}) | out_bound={cfg.out_bound} | grad_clip={args.grad_clip}  (defaults = the agreed design)")
+    print(f"Switches: rec_loss={cfg.rec_loss} (eps {cfg.charb_eps}) | rec_tol={cfg.rec_tol} | out_bound={cfg.out_bound} | grad_clip={args.grad_clip}  (defaults = the agreed design)")
     print(f"Loss weights (fixed): w1={cfg.w1} w2={cfg.w2} w3={cfg.w3} (theta {cfg.theta}, detach {cfg.detach_w3}) w4={cfg.w4:.4f}")
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase6": cfg.to_dict(), "args": vars(args)}, fh, indent=2)

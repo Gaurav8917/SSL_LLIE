@@ -9,7 +9,7 @@ import torch
 from phase5.filters import bilateral as bilateral_phase5
 from phase6.balance import set_w4, term_gradient_norms
 from phase6.config import Phase6Config
-from phase6.losses import loss_anchor, loss_L_smooth, loss_R_smooth, loss_rec, total_loss
+from phase6.losses import loss_anchor, loss_L_smooth, loss_R_smooth, loss_rec, raw_terms, total_loss
 from phase6.model import Phase6Net, project_st
 from phase6.prep import bilateral_map, build_start, immerkaer_sigma, max_rgb
 
@@ -396,6 +396,41 @@ def test_unknown_target_is_rejected():
     except ValueError:
         return
     raise AssertionError("unknown target was accepted")
+
+
+def test_rec_tol_hinge_value_gradient_and_default():
+    g = torch.Generator().manual_seed(5)
+    R, L, I = torch.rand(2, 3, 8, 9, generator=g), torch.rand(2, 1, 8, 9, generator=g), torch.rand(2, 3, 8, 9, generator=g)
+    sig = torch.tensor([0.05, 0.2])
+    cfg = Phase6Config(rec_tol=4.0)
+    e = np.abs(R.numpy() * L.numpy() - I.numpy())
+    want = np.maximum(e - 4.0 * sig.numpy().reshape(2, 1, 1, 1), 0.0).mean()                  # hinge by hand
+    assert abs(float(loss_rec(R, L, I, cfg, sig)) - want) < 1e-6
+    assert abs(float(loss_rec(R, L, I)) - e.mean()) < 1e-6 and abs(float(loss_rec(R, L, I, Phase6Config())) - e.mean()) < 1e-6   # default: plain L1
+    Rg = (I / L.clamp_min(0.5) + 0.0).clone().requires_grad_(True)                           # error inside the band -> zero cost, zero gradient
+    v = loss_rec(Rg, L.clamp_min(0.5), I, cfg, sig)
+    v.backward()
+    assert float(v) == 0.0 and float(Rg.grad.abs().max()) == 0.0
+    big = torch.full((1, 3, 6, 6), 0.9, requires_grad=True)                                  # error outside the band -> slope L / N
+    Lb, Ib = torch.full((1, 1, 6, 6), 0.5), torch.zeros(1, 3, 6, 6)
+    loss_rec(big, Lb, Ib, Phase6Config(rec_tol=1.0), torch.tensor([0.1])).backward()
+    assert abs(float(big.grad[0, 0, 0, 0]) - 0.5 / big.numel()) < 1e-9
+    try:
+        loss_rec(R, L, I, cfg)
+    except ValueError:
+        return
+    raise AssertionError("rec_tol without sigma was accepted")
+
+
+def test_rec_tol_start_state_zero_and_w4_inputs_unchanged():
+    x = dark_image(2)
+    a = term_gradient_norms(x, Phase6Config(target="arctan"))
+    b = term_gradient_norms(x, Phase6Config(target="arctan", rec_tol=4.0))
+    assert abs(a["L3"] - b["L3"]) < 1e-12 and abs(a["L4"] - b["L4"]) < 1e-12 and abs(a["L2"] - b["L2"]) < 1e-12   # w4 rule uses L3 and L4 only
+    assert b["L1"] == 0.0                                                                                       # exact start: no gradient from L1 inside the band
+    net = Phase6Net(Phase6Config(target="arctan", rec_tol=4.0))
+    out = net(x)
+    assert float(raw_terms(out, x, net.cfg)["L1"]) < 1e-9
 
 
 if __name__ == "__main__":

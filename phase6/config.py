@@ -24,6 +24,7 @@ class Phase6Config:
     slope: float = 0.1           # [interim] LeakyReLU slope
     bot_block: str = "res"       # [switch, default = the agreed design] bottleneck block: "res" (ResBlock) | "kan" (KAN-lite: conv3x3(SiLU(x)) + conv1x1(RBF(tanh(x))))
     kan_grid: int = 5            # [fixed in advance] number of Gaussian bumps per channel in the KAN-lite block, on a fixed grid over [-1, 1]
+    attention: str = "none"      # [switch, default off = the agreed design] "sc": simplified spatial-channel attention (7x7 spatial sigmoid map x channel MLP gate, reduction 4, as in the S2UNet ID module) after every encoder level and after the bottleneck
     # --- losses (8a for 1-3, 8b for 4) ---
     w1: float = 1.0              # [base] reconstruction
     w2: float = 0.15             # [base lambda_1] anchor

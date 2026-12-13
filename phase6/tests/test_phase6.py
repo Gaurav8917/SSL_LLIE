@@ -782,6 +782,36 @@ def test_exposure_hold_hand_value_switch_and_default():
     assert Phase6Config().out_exposure == "none"
 
 
+def test_sc_attention_hand_values_params_start_and_default():
+    from phase6.model import SCAttention
+    # by hand: zero weights -> both sigmoids = 0.5 -> out = x * 0.25 ; the parameter count of one block is C*(C/4)*2 + C/4 + C + 49*C + 1
+    a = SCAttention(8, 0.01)
+    for q in a.parameters():
+        torch.nn.init.zeros_(q)
+    x = torch.randn(2, 8, 5, 6)
+    assert torch.allclose(a(x), x * 0.25, atol=1e-6)
+    assert sum(q.numel() for q in SCAttention(48, 0.01).parameters()) == 48 * 12 * 2 + 12 + 48 + 49 * 48 + 1
+    # the network: parameter count = default + the blocks at 12/24/48 channels (3 levels) + one more at 48 (after the bottleneck); default unchanged
+    base = sum(q.numel() for q in Phase6Net(Phase6Config()).parameters())
+    assert base == 128_872
+    att = sum(q.numel() for q in Phase6Net(Phase6Config(attention="sc")).parameters())
+    blk = lambda c: c * (c // 4) * 2 + c // 4 + c + 49 * c + 1
+    assert att == base + blk(12) + blk(24) + blk(48) + blk(48), att
+    # a fresh model with attention still outputs exactly R_start (last conv zero-init) and works at an odd size
+    x = dark_image(2)
+    m = Phase6Net(Phase6Config(target="arctan", attention="sc")).eval()
+    with torch.no_grad():
+        out = m(x)
+    assert torch.equal(out["R"], out["R_start"].clamp(0, 1))
+    try:
+        Phase6Net(Phase6Config(attention="x"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown attention accepted")
+    assert Phase6Config().attention == "none"
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

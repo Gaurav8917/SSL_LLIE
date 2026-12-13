@@ -170,3 +170,10 @@ eval15, RGB, last epoch (nothing chosen from eval15), 3 seeds (42 / 43 / 44), me
 Per-seed SSIM gain of Loss 5 (with hold) at 256: +0.0152, +0.0133, +0.0133; PSNR change +0.052, -0.009, -0.003 dB. At native size the pre-set gate (mean SSIM gain > 0.005 without hold) was NOT met (+0.0022); the decision to keep it was taken after seeing the 256 results.
 Other results: Loss 6 (--bright_keep, trained brightness anchor) 19.266 / 0.7509 native, 3 seeds (worse; dropped). Paper S2UNet: 20.43 / 0.788 (scoring resolution and RGB/Y not stated in the paper).
 Disclosure for the paper: eval15 was monitored every epoch; exposure hold, Loss 5 and the choice of resolutions were motivated by diagnostics or results read on eval15 (it is also the comparison set).
+
+
+## Attention (switch, off by default)
+
+`--attention sc`: a simplified spatial-channel attention block (S2UNet's ID-module form: out = x * Wc * Ws; Wc = channel MLP on global average, C -> C/4 -> C, sigmoid; Ws = one 7x7 conv C -> 1, sigmoid) after each encoder level (12, 24, 48 channels) and after the bottleneck (48). Written from the description in the paper. +9,301 parameters (138,173 in total, against 128,872; the S2UNet reimplementation has 148,684). The last convolution stays zero-initialised, so training still starts at the start state.
+Why: the paper's own ablation shows -1.21 dB PSNR without attention (inside its own model; no promise for ours).
+Test plan and gate (fixed before running): seed 42 only first; resize 256, cosine, 30 epochs, split loss, edge_keep on; scored with hold at native AND at 256, against the same seed without attention (native 20.107 / 0.7696, 256 20.237 / 0.8085). Keep only if PSNR(RGB) gains >= 0.10 dB at both resolutions and SSIM(RGB) does not fall by more than 0.002 at either. Then 3 seeds.

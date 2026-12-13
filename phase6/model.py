@@ -29,6 +29,20 @@ class ResBlock(nn.Module):
         return x + self.b(self.act(self.a(x)))
 
 
+class SCAttention(nn.Module):
+    """Simplified spatial-channel attention (the form used in the S2UNet initial-decomposition module, Liu et al. 2026):
+        out = x * Wc * Ws,   Wc = sigmoid(conv1x1(LReLU(conv1x1(GAP(x)))))  (C -> C/4 -> C),   Ws = sigmoid(conv7x7(x))  (C -> 1).
+    Written here from the description, not copied from the base code. Parameters: C*(C/4)*2 + C/4 + C + 49*C + 1."""
+    def __init__(self, c: int, slope: float, reduction: int = 4, kernel: int = 7):
+        super().__init__()
+        hid = max(1, c // reduction)
+        self.channel = nn.Sequential(nn.Conv2d(c, hid, 1), nn.LeakyReLU(slope), nn.Conv2d(hid, c, 1), nn.Sigmoid())
+        self.spatial = nn.Sequential(nn.Conv2d(c, 1, kernel, padding=kernel // 2), nn.Sigmoid())
+
+    def forward(self, x):
+        return x * self.channel(x.mean(dim=(2, 3), keepdim=True)) * self.spatial(x)
+
+
 class KANLiteBlock(nn.Module):
     """KAN-style residual block: y = x + conv3x3(SiLU(x)) + conv1x1(RBF(tanh(x))).
     RBF: `grid` Gaussian bumps per input channel on a fixed grid over [-1, 1] (width = grid spacing), so the 1x1 layer mixes
@@ -64,6 +78,10 @@ class SmallUNet(nn.Module):
             self.bot = nn.Sequential(*[KANLiteBlock(ch[-1], cfg.kan_grid) for _ in range(cfg.res_bottleneck)])
         else:
             raise ValueError(f"unknown bot_block {cfg.bot_block!r} (use 'res' or 'kan')")
+        if cfg.attention not in ("none", "sc"):
+            raise ValueError(f"unknown attention {cfg.attention!r} (use 'none' or 'sc')")
+        self.att = (nn.ModuleList([SCAttention(c, s) for c in ch]) if cfg.attention == "sc" else None)      # one per encoder level, after its blocks
+        self.att_bot = SCAttention(ch[-1], s) if cfg.attention == "sc" else None                           # after the bottleneck
         self.up = nn.ModuleList([nn.ConvTranspose2d(ch[i + 1], ch[i], 2, stride=2) for i in range(self.n_down)])
         self.fuse = nn.ModuleList([nn.Conv2d(2 * ch[i], ch[i], 3, padding=1) for i in range(self.n_down)])
         self.out = nn.Conv2d(ch[0], cout, 3, padding=1)
@@ -79,10 +97,14 @@ class SmallUNet(nn.Module):
         x, skips = self.inc(x), []
         for i, e in enumerate(self.enc):
             x = e(x)
+            if self.att is not None:
+                x = self.att[i](x)
             if i < self.n_down:
                 skips.append(x)
                 x = self.down[i](x)
         x = self.bot(x)
+        if self.att_bot is not None:
+            x = self.att_bot(x)
         for i in reversed(range(self.n_down)):
             x = self.fuse[i](torch.cat([self.up[i](x), skips[i]], dim=1))
         return self.out(x)[..., :h, :w]

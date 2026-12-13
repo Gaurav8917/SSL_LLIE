@@ -207,3 +207,9 @@ Log: normal to epoch 5 (eval15 18.99 / 0.670), then PSNR(RGB) fell to 11.0 at ep
 L2 (anchor) rose from epoch 3 on and ended at 0.080 (baseline 0.009); L7 fell 0.0203 -> 0.0098. Hypothesis "the noisy start is brighter, so L7 fights the anchor" was TESTED (`diag_consist_bias`, 32 training images)
 and NOT supported: F ratio noisy/clean 1.002 (signal) / 1.005 (gauss), luma of R_start 0.996 / 0.999; sigma_hat is only 0.0022 on average. The cause of the instability is unknown.
 One seed, one design: this does not show that noise consistency cannot help, only that this version, on this recipe (lr 3e-3), does not train stably.
+
+### Loss 7: check of the "cheating" hypothesis (`diag_consist_check`, eval15 low images, native, signal noise at own sigma_hat) - NOT confirmed, L7 dropped
+baseline (edge keep) vs L7 model: clipped pixels in R 0.04% vs 7.54%; mean |R - R_start| 0.0485 vs 0.1449; network noise / formula noise 0.37 vs 0.52; luma std of R 0.190 vs 0.263 (R_start 0.196);
+mean luma of R 0.493 vs 0.560 (R_start 0.468). The L7 model clips many pixels and drifts bright, but its contrast is HIGHER and it passes MORE noise (noise and contrast both rose ~1.4x), so
+"it satisfies L7 by compressing / ignoring the input" is not supported. The cause of the instability stays unknown (the observed drift is not the direction L7's own gradient pushes).
+Agreed limit: one verification and one redesign; verification did not confirm, so no redesign. L7 stays off (switch kept).

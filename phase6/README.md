@@ -150,3 +150,23 @@ Test plan and gate (fixed before running): resize 256, cosine, 30 epochs, split 
 It copies the formula's exposure; R_start's own exposure error stays (mean |error of the image mean| 0.075 on eval15). Clipping can occur where the gain is above 1.
 Why: the trained network lifts mean luma by +0.028 (diag_exposure), and rescaling it back (diag_rescale, no training) gave PSNR(RGB) / SSIM(RGB) on three baseline seeds: 19.588/0.7611 -> 20.049/0.7638, 19.557/0.7593 -> 20.011/0.7619, 19.558/0.7587 -> 20.019/0.7617 (mean 19.568/0.7597 -> 20.027/0.7625).
 Disclosure for the paper: this idea came from diagnostics that read the eval15 reference (diag_exposure, diag_rescale); eval15 is also the comparison set. Training Loss 6 (--bright_keep) to learn the same thing did not work (mean 19.266/0.7509 over 3 seeds).
+
+
+## Current recipe and results (2026-12-13)
+
+Decision (user): keep Loss 5 (edge keeping) as part of the model and the exposure hold as an output step; report BOTH evaluation resolutions. The code defaults stay as before (both switches off); the recipe sets them:
+
+    python -m phase6.train ... --epochs 30 --lr 3e-3 --lr_schedule cosine --grad_clip 1.0 --target arctan --rec_tol 4.0 --r_smooth split --crop_mode resize --val_count 0 --edge_keep true --out_exposure hold
+
+eval15, RGB, last epoch (nothing chosen from eval15), 3 seeds (42 / 43 / 44), mean PSNR / SSIM:
+
+| setting | native size | resized to 256 |
+|---|---|---|
+| baseline (split loss), no hold | 19.568 / 0.7597 | seed 42 only: 19.567 / 0.7906 |
+| baseline + hold | 20.027 / 0.7625 | 20.165 / 0.7918 |
+| + Loss 5, no hold | 19.626 / 0.7619 | not run |
+| + Loss 5 + hold | 20.054 / 0.7665 | 20.179 / 0.8057 |
+
+Per-seed SSIM gain of Loss 5 (with hold) at 256: +0.0152, +0.0133, +0.0133; PSNR change +0.052, -0.009, -0.003 dB. At native size the pre-set gate (mean SSIM gain > 0.005 without hold) was NOT met (+0.0022); the decision to keep it was taken after seeing the 256 results.
+Other results: Loss 6 (--bright_keep, trained brightness anchor) 19.266 / 0.7509 native, 3 seeds (worse; dropped). Paper S2UNet: 20.43 / 0.788 (scoring resolution and RGB/Y not stated in the paper).
+Disclosure for the paper: eval15 was monitored every epoch; exposure hold, Loss 5 and the choice of resolutions were motivated by diagnostics or results read on eval15 (it is also the comparison set).

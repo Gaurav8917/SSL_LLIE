@@ -18,5 +18,9 @@ Pipeline (each step is a decision made in the design talk; [interim] = not tuned
 
 Not exact at the start where L0 / F > 1 (L is limited to 1); `start_exact_fraction` reports it.
 Data: `--crop_mode resize` (default, base-code behaviour: whole image resized) or `random_crop` (native resolution, random crops).
-Run `python -m phase6.tests.test_phase6` (18 tests). Train: `python -m phase6.train ...`; only calculate w4: add `--calibrate_only`.
+Diagnostic switches (all OFF by default = the agreed design): `--rec_loss charbonnier` (smooth form of L1 and L2), `--out_bound b` (corrections limited to b*tanh(d/b)), `--grad_clip g`.
+Run `python -m phase6.tests.test_phase6` (20 tests). Train: `python -m phase6.train ...`; only calculate w4: add `--calibrate_only`.
 No result on LOL exists yet: everything above is checked on synthetic images only.
+
+First real run (P6_s42, 30 epochs planned): PSNR stayed at the start-state value 15.200; the network made no useful correction.
+Diagnostics (4 val images): free per-pixel corrections lower the loss by 45% (so the loss does not pin the start), the network stays at zero correction, lr 1e-2 diverges.

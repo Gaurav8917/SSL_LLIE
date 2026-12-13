@@ -16,12 +16,21 @@ from phase5.losses import xexp_smoothness
 from .config import Phase6Config
 
 
-def loss_rec(R, L, image):
-    return (R * L - image).abs().mean()
+def _robust_mean(e, cfg):
+    """Mean of |e| (agreed design) or of the Charbonnier form sqrt(e^2 + eps^2) - eps (diagnostic switch)."""
+    if cfg is None or cfg.rec_loss == "l1":
+        return e.abs().mean()
+    if cfg.rec_loss == "charbonnier":
+        return (torch.sqrt(e * e + cfg.charb_eps ** 2) - cfg.charb_eps).mean()
+    raise ValueError(f"unknown rec_loss {cfg.rec_loss!r}")
 
 
-def loss_anchor(R, F):
-    return (R.max(dim=1, keepdim=True)[0] - F).abs().mean()
+def loss_rec(R, L, image, cfg=None):
+    return _robust_mean(R * L - image, cfg)
+
+
+def loss_anchor(R, F, cfg=None):
+    return _robust_mean(R.max(dim=1, keepdim=True)[0] - F, cfg)
 
 
 def loss_L_smooth(L, R, cfg: Phase6Config):
@@ -38,7 +47,7 @@ def loss_R_smooth(R, cfg: Phase6Config):
 
 
 def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
-    return {"L1": loss_rec(out["R"], out["L"], image), "L2": loss_anchor(out["R"], out["F"]),
+    return {"L1": loss_rec(out["R"], out["L"], image, cfg), "L2": loss_anchor(out["R"], out["F"], cfg),
             "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg)}
 
 

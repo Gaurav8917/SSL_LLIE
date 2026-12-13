@@ -29,6 +29,9 @@ class Phase6Config:
     tv_mean_k: int = 5           # [interim, Version B] Loss 4
     tv_norm_k: int = 7           # [interim, Version B] Loss 4
     tv_xexp_lambda: float = 2.0  # [interim, Version B] Loss 4
+    rec_loss: str = "l1"         # [diagnostic switch; default = the agreed design] form of L1 and L2: "l1" | "charbonnier"
+    charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
+    out_bound: Optional[float] = None  # [diagnostic switch; None = unbounded, as agreed] corrections d = b * tanh(d_raw / b)
     w4: Optional[float] = None   # [8b] None = calculated once from the start-state gradients, then fixed
     balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state
     balance_images: int = 32     # [interim] number of training images used for that calculation

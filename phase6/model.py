@@ -70,6 +70,11 @@ class Phase6Net(nn.Module):
     def forward(self, image: torch.Tensor) -> dict:
         st = build_start(image, self.cfg)
         d = self.net(torch.cat([st["R_start"], st["L_start"]], dim=1))
+        b = self.cfg.out_bound
+        if b is not None:                                     # diagnostic switch: soft limit of the corrections to (-b, b), slope 1 at 0
+            if b <= 0:
+                raise ValueError("out_bound must be positive")
+            d = b * torch.tanh(d / b)
         R = project_st(st["R_start"] + d[:, :3], 0.0, 1.0)
         L = project_st(st["L_start"] + d[:, 3:], 0.0, 1.0)
         return {**st, "R": R, "L": L, "dR": d[:, :3], "dL": d[:, 3:]}

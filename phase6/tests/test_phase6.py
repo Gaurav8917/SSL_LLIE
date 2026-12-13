@@ -181,6 +181,63 @@ def test_total_loss_applies_each_weight():
     assert abs(float(total_loss(out, x, cfg2)["L_total"]) - float(t["L_total"])) > 1e-5
 
 
+def test_charbonnier_switch():
+    g = torch.Generator().manual_seed(5)
+    L = torch.rand(1, 1, 12, 12, generator=g) * 0.5 + 0.3
+    I = torch.rand(1, 3, 12, 12, generator=g)
+    R0 = I / L
+    sign = torch.where(torch.rand(1, 3, 12, 12, generator=g) > 0.5, 1.0, -1.0)
+    def gnorm(c):
+        R = (R0 + 1e-6 * sign).requires_grad_(True)             # residual of rounding size, random sign
+        loss_rec(R, L, I, c).backward()
+        return float(R.grad.norm())
+    cc = Phase6Config(rec_loss="charbonnier")
+    assert gnorm(Phase6Config()) > 100 * gnorm(cc) > 0            # L1: constant-size gradient at tiny residuals; Charbonnier: ~0
+    e = torch.tensor([0.0, 0.5, -0.7])
+    for x in e:                                                     # value: zero at 0, within eps of |e| elsewhere
+        v = float(loss_rec(torch.tensor([[[[float(x)]]]]).repeat(1, 3, 1, 1) + 0.0, torch.ones(1, 1, 1, 1), torch.zeros(1, 3, 1, 1), cc))
+        assert abs(v - abs(float(x))) <= cc.charb_eps + 1e-7
+    assert float(loss_rec(torch.zeros(1, 3, 2, 2), torch.ones(1, 1, 2, 2), torch.zeros(1, 3, 2, 2), cc)) == 0.0
+    st = build_start(dark_image(1), CFG)
+    assert abs(float(loss_anchor(st["R_start"], st["F"], cc)) - float(loss_anchor(st["R_start"], st["F"], CFG))) < 5e-3
+    try:
+        loss_rec(torch.rand(1, 3, 2, 2), torch.rand(1, 1, 2, 2), torch.rand(1, 3, 2, 2), Phase6Config(rec_loss="bad"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown rec_loss must raise")
+
+
+def test_out_bound_switch_and_defaults_unchanged():
+    x = dark_image(2, 32, 32)
+    net = Phase6Net(Phase6Config(out_bound=0.05))
+    out = net(x)
+    assert torch.equal(out["R"], out["R_start"]) and torch.equal(out["L"], out["L_start"])        # zero start still exact
+    torch.nn.init.normal_(net.net.out.weight, std=5.0)                                              # huge raw outputs
+    out = net(x)
+    assert float(out["dR"].abs().max()) <= 0.05 * (1 + 1e-5) and float(out["dL"].abs().max()) <= 0.05 * (1 + 1e-5) and float(out["dR"].abs().max()) > 0.04   # float32 rounding of 0.05
+    net0 = Phase6Net(Phase6Config())
+    torch.nn.init.normal_(net0.net.out.weight, std=5.0)
+    assert float(net0(x)["dR"].abs().max()) > 1.0                                                   # default: unbounded
+    small = Phase6Net(Phase6Config(out_bound=0.5))                                                  # slope 1 near zero: tiny outputs unchanged
+    plain = Phase6Net(Phase6Config())
+    small.load_state_dict(plain.state_dict())
+    torch.nn.init.normal_(small.net.out.weight, std=1e-3)
+    plain.net.out.weight.data.copy_(small.net.out.weight.data)
+    assert torch.allclose(small(x)["dR"], plain(x)["dR"], atol=2e-4)
+    try:
+        Phase6Net(Phase6Config(out_bound=-1.0))(x)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("negative out_bound must raise")
+    a, b = Phase6Config(), Phase6Config(rec_loss="l1", out_bound=None)                              # defaults = the agreed design
+    xx = dark_image(1, 24, 24)
+    na = Phase6Net(a); nb = Phase6Net(b); nb.load_state_dict(na.state_dict())
+    a.w4 = b.w4 = 0.1
+    assert float(total_loss(na(xx), xx, a)["L_total"]) == float(total_loss(nb(xx), xx, b)["L_total"])
+
+
 def test_loss3_weight_detach():
     L = torch.rand(1, 1, 16, 16, requires_grad=True)
     R = torch.rand(1, 3, 16, 16, requires_grad=True)
@@ -272,9 +329,10 @@ def test_native_dataset_and_crop_mode_run():
         r = subprocess.run([sys.executable, "-m", "phase6.train", "--train_dir", low, "--train_high_dir", high, "--out_dir", out,
                             "--epochs", "1", "--batch_size", "3", "--patch_size", "32", "--val_count", "2", "--num_workers", "0",
                             "--device", "cpu", "--show_every", "1", "--balance_images", "4", "--bil_radius", "2",
-                            "--crop_mode", "random_crop"], capture_output=True, text=True, cwd=os.getcwd())
+                            "--crop_mode", "random_crop", "--rec_loss", "charbonnier", "--out_bound", "0.5", "--grad_clip", "1.0"], capture_output=True, text=True, cwd=os.getcwd())
         assert r.returncode == 0, r.stderr[-2000:]
         assert "native resolution" in r.stdout and "PSNR(RGB)" in r.stdout
+        assert "rec_loss=charbonnier" in r.stdout and "out_bound=0.5" in r.stdout and "grad_clip=1.0" in r.stdout
 
 
 def test_training_smoke_run():

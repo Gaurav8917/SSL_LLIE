@@ -51,6 +51,7 @@ def parse_args():
     p.add_argument("--crop_mode", choices=["resize", "random_crop"], default="resize",
                    help="resize: whole image resized to patch_size x patch_size (base-code behaviour, as in Phase 5). "
                         "random_crop: native resolution, random patch_size crops for training, whole images for validation")
+    p.add_argument("--grad_clip", type=float, default=0.0, help="max gradient norm; 0 = off (diagnostic switch)")
     p.add_argument("--calibrate_only", action="store_true", help="only calculate w4 (decision 8b), print the report and stop")
     d = Phase6Config()
     for name, val in d.to_dict().items():
@@ -162,6 +163,7 @@ def main():
     print(f"Device {device} | training images {len(train_set)} (validation split {len(val_names)}) | params {count_parameters(model):,}")
     print("Start: sigma_r = %.1f x sigma_hat (Immerkaer on max-RGB) | bilateral radius %d sigma_s %.1f | eps_div %.0e"
           % (cfg.sigma_k, cfg.bil_radius, cfg.bil_sigma_s, cfg.eps_div))
+    print(f"Switches: rec_loss={cfg.rec_loss} (eps {cfg.charb_eps}) | out_bound={cfg.out_bound} | grad_clip={args.grad_clip}  (defaults = the agreed design)")
     print(f"Loss weights (fixed): w1={cfg.w1} w2={cfg.w2} w3={cfg.w3} (theta {cfg.theta}, detach {cfg.detach_w3}) w4={cfg.w4:.4f}")
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase6": cfg.to_dict(), "args": vars(args)}, fh, indent=2)
@@ -177,6 +179,8 @@ def main():
             terms = total_loss(model(low), low, cfg)
             optimizer.zero_grad(set_to_none=True)
             terms["L_total"].backward()
+            if args.grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             optimizer.step()
             for k, v in terms.items():
                 meters.setdefault(k, AverageMeter()).update(v.item(), low.shape[0])

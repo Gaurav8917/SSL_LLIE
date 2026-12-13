@@ -10,7 +10,7 @@ from phase5.filters import bilateral as bilateral_phase5
 from phase6.balance import set_w4, term_gradient_norms
 from phase6.config import Phase6Config
 from phase6.losses import loss_anchor, loss_L_smooth, loss_R_smooth, loss_rec, raw_terms, total_loss
-from phase6.model import Phase6Net, add_cored_detail, color_balance, gaussian_blur, project_st
+from phase6.model import Phase6Net, add_cored_detail, add_cored_luma_detail, color_balance, gaussian_blur, luma_bt601, project_st
 from phase6.prep import bilateral_map, build_start, immerkaer_sigma, max_rgb
 
 torch.manual_seed(0)
@@ -558,6 +558,58 @@ def test_cored_detail_hand_computation_switches_and_default_off():
         pass
     else:
         raise AssertionError("unknown out_detail accepted")
+
+
+def test_r_smooth_split_hand_value_and_balance():
+    from phase6.losses import _split_smooth, _tanh_tv
+    R = torch.rand(2, 3, 7, 9, generator=torch.Generator().manual_seed(11)) * 0.8 + 0.1
+    c = torch.full((2, 1, 7, 9), 0.05)
+    n = R.numpy().astype(np.float64)
+    Y = 0.299 * n[:, 0] + 0.587 * n[:, 1] + 0.114 * n[:, 2]
+    C = np.stack([n[:, 2] - Y, n[:, 0] - Y], axis=1)                                           # chroma channels B - Y, R - Y
+    tv_c = np.abs(C[..., :, 1:] - C[..., :, :-1]).mean() + np.abs(C[..., 1:, :] - C[..., :-1, :]).mean()
+    luma_part = float(_tanh_tv(torch.from_numpy(Y).float().unsqueeze(1), c))
+    assert abs(float(_split_smooth(R, c)) - (tv_c + luma_part)) < 1e-5                           # by hand: chroma TV + tanh-TV of the luma
+    # a pure luma change (R, G, B all shifted by the same amount) leaves the chroma term at 0
+    base = torch.full((1, 3, 6, 6), 0.4); ramp = base + torch.linspace(0, 0.3, 6).view(1, 1, 1, 6)
+    cc = torch.full((1, 1, 6, 6), 0.05)
+    assert abs(float(_split_smooth(ramp, cc)) - float(_tanh_tv(luma_bt601(ramp), cc))) < 1e-6
+    # a pure colour change (luma constant) leaves the luma term at ~0: green up, red and blue down so that 0.299 dR + 0.587 dG + 0.114 dB = 0
+    d = torch.tensor([0.1, -0.1, 0.0]); d[2] = -(0.299 * d[0] + 0.587 * d[1]) / 0.114
+    col = base + d.view(1, 3, 1, 1) * torch.linspace(0, 1, 6).view(1, 1, 1, 6)
+    assert float(_tanh_tv(luma_bt601(col), cc)) < 1e-6 and float(_split_smooth(col, cc)) > 1e-3
+    cfg = Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0)
+    x = dark_image(2); st = build_start(x, cfg)
+    assert float(loss_R_smooth(st["R_start"], cfg, st)) > 0
+    try:
+        loss_R_smooth(st["R_start"], cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("split without start-state terms accepted")
+    w4 = set_w4(x, cfg, verbose=False)                                                          # the 8b rule runs with this form
+    assert w4 > 0 and math.isfinite(w4)
+    assert Phase6Config().r_smooth == "xexp"
+
+
+def test_cored_luma_detail_hand_computation_and_switch():
+    x = dark_image(2)
+    net = Phase6Net(Phase6Config(target="arctan"))
+    st = net(x); cfg = net.cfg
+    Rh = st["R"].clamp(0, 1)
+    y = luma_bt601(st["R_start"]); d = y - gaussian_blur(y, cfg.detail_sigma)
+    T = cfg.detail_k * st["sigma"].view(-1, 1, 1, 1) * st["F"] / st["L0"].clamp_min(cfg.eps_div)
+    want = (Rh + torch.sign(d) * (d.abs() - T).clamp_min(0)).clamp(0, 1)                         # by hand: luma detail, same amount in all channels
+    got = add_cored_luma_detail(Rh, st, cfg)
+    assert torch.allclose(got, want, atol=1e-7)
+    inner = (Rh > 0.02) & (Rh < 0.98)                                                            # away from the clamp the three channels get the same offset
+    off = (got - Rh)
+    assert ((off[:, 0:1] - off[:, 1:2]).abs() * (inner[:, 0:1] & inner[:, 1:2]).float()).max() < 1e-6
+    assert torch.allclose(add_cored_luma_detail(Rh, st, Phase6Config(target="arctan", detail_k=1e6)), Rh, atol=1e-7)
+    on = Phase6Net(Phase6Config(target="arctan", out_detail="cored_luma")); on.load_state_dict(net.state_dict())
+    assert torch.allclose(on.enhance(x), add_cored_luma_detail(Rh, on(x), on.cfg), atol=1e-7)
+    assert torch.equal(on(x)["R"], net(x)["R"])                                                  # forward unchanged
+    assert Phase6Config().out_detail == "none"
 
 
 if __name__ == "__main__":

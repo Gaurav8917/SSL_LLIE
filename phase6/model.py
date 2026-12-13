@@ -63,6 +63,11 @@ class SmallUNet(nn.Module):
         return self.out(x)[..., :h, :w]
 
 
+def luma_bt601(x: torch.Tensor) -> torch.Tensor:
+    """Luma 0.299 R + 0.587 G + 0.114 B of an (N, 3, H, W) image (the weights used by the texture diagnostics and by the split Loss 4)."""
+    return 0.299 * x[:, :1] + 0.587 * x[:, 1:2] + 0.114 * x[:, 2:3]
+
+
 def _luma(x: torch.Tensor) -> torch.Tensor:
     """BT.601 luma of an RGB image in [0, 1] (the weights the Y metric uses, without the +16 offset)."""
     w = torch.tensor([65.481, 128.553, 24.966], device=x.device, dtype=x.dtype).view(1, 3, 1, 1) / 255.0
@@ -105,6 +110,16 @@ def add_cored_detail(R: torch.Tensor, st: dict, cfg: Phase6Config) -> torch.Tens
     return (R + torch.sign(d) * (d.abs() - T).clamp_min(0.0)).clamp(0.0, 1.0)
 
 
+def add_cored_luma_detail(R: torch.Tensor, st: dict, cfg: Phase6Config) -> torch.Tensor:
+    """Like add_cored_detail, but the detail is taken from the luma of R_start only (0.299 R + 0.587 G + 0.114 B) and added equally to the three channels,
+    so no colour detail is added. Same threshold T = detail_k * sigma_hat * F / max(L0, eps_div) (conservative for luma: averaging lowers the noise)."""
+    gain = st["F"] / st["L0"].clamp_min(cfg.eps_div)
+    T = cfg.detail_k * st["sigma"].view(-1, 1, 1, 1) * gain
+    y = luma_bt601(st["R_start"])
+    d = y - gaussian_blur(y, cfg.detail_sigma)
+    return (R + torch.sign(d) * (d.abs() - T).clamp_min(0.0)).clamp(0.0, 1.0)
+
+
 class Phase6Net(nn.Module):
     def __init__(self, cfg: Phase6Config = None):
         super().__init__()
@@ -130,6 +145,8 @@ class Phase6Net(nn.Module):
         R = out["R"].clamp(0.0, 1.0)
         if self.cfg.out_detail == "cored":
             R = add_cored_detail(R, out, self.cfg)             # detail first, then the colour step (the order that was measured)
+        elif self.cfg.out_detail == "cored_luma":
+            R = add_cored_luma_detail(R, out, self.cfg)
         elif self.cfg.out_detail != "none":
-            raise ValueError(f"unknown out_detail {self.cfg.out_detail!r} (use 'none' or 'cored')")
+            raise ValueError(f"unknown out_detail {self.cfg.out_detail!r} (use 'none', 'cored' or 'cored_luma')")
         return color_balance(R, self.cfg.out_color_balance)

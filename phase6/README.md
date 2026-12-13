@@ -74,3 +74,19 @@ large gradients (> c) are almost free, so strong edges are not flattened. Why: w
 gradient (R_start 92.4%), see the cored-detail section. c is an approximation of the input noise as the pipeline amplifies it; not verified.
 w4 must be recalculated (8b) for this form. Synthetic check only so far (tests; a 2-epoch CPU run trains and w4 = 0.2221 on 32 synthetic images);
 nothing measured on LOL yet. Default stays `xexp`.
+
+## Luma/chroma findings and two new switches
+Diagnostic (exposure-free, 3 TV seeds, 50 validation images; ratios to the reference): R_start has fine-detail energy luma 1.20x, chroma 3.77x, and in the
+reference's flat areas luma 1.78x, chroma 5.6x -> its grain is mostly colour noise. The trained R (plain TV) has chroma at about the reference level (0.85x, flat 1.04x)
+but luma at 0.44x (flat 0.60x): luma is over-smoothed. The per-channel detail step (`cored`) raises chroma detail 23% and luma detail 13%.
+Crops (val[0], val[1]) show the blur and, for val[1], blue edges and a blue cast that already appear with the colour-only step (`gray_world_luma`): gray-world
+over-corrects that scene (white tissue becomes blue). Not measured how many of the 50 images look like that.
+
+`out_detail cored_luma`: the detail of the luma of R_start only (same T = 4 sigma_hat F / L0, sigma 2), added equally to the three channels.
+3 seeds with the colour-only step after it, mean: 18.330 / 0.7574 (Y 20.455 / 0.8133), chroma detail 0.0189 (equal to colour-only), edge kept 0.417;
+`cored`: 18.347 / 0.7604 (Y 20.482 / 0.8171), chroma 0.0223, edge kept 0.439; colour-only: 18.255 / 0.7491 (Y 20.346 / 0.8042). SSIM(RGB) per seed with cored_luma:
+0.7671 / 0.7474 / 0.7578. It does not restore edges (the luma of R_start is itself noisy).
+
+`--r_smooth split`: L4 = plain TV of the two chroma channels (B - Y, R - Y; mean of the two) + tanh_tv of the luma Y = 0.299 R + 0.587 G + 0.114 B
+(same c = 4 sigma_hat F / L0, weights 1 : 1, one w4 from the 8b rule). Reason: chroma is already at the reference level, luma is over-smoothed.
+Only synthetic checks so far (tests; 2-epoch CPU run trains, w4 = 0.1071 on synthetic images). Nothing measured on LOL.

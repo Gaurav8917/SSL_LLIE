@@ -58,16 +58,29 @@ def _tanh_tv(R, c):
     return (cx * torch.tanh(dx / cx)).mean() + (cy * torch.tanh(dy / cy)).mean()
 
 
+def _amplified_noise_scale(cfg: Phase6Config, out: dict):
+    if out is None or any(k not in out for k in ("sigma", "F", "L0")):
+        raise ValueError("this r_smooth form needs the start-state terms sigma, F, L0 (pass out=...)")
+    return (cfg.r_smooth_c * out["sigma"].view(-1, 1, 1, 1) * out["F"] / out["L0"].clamp_min(cfg.eps_div)).detach().clamp_min(1e-6)
+
+
+def _split_smooth(R, c):
+    """Plain TV of the two chroma channels (B - Y, R - Y; mean over the two) + tanh_tv of the luma Y (0.299 R + 0.587 G + 0.114 B); weights 1 : 1."""
+    Y = 0.299 * R[:, :1] + 0.587 * R[:, 1:2] + 0.114 * R[:, 2:3]
+    C = torch.cat([R[:, 2:3] - Y, R[:, :1] - Y], dim=1)
+    tv_c = (C[..., :, 1:] - C[..., :, :-1]).abs().mean() + (C[..., 1:, :] - C[..., :-1, :]).abs().mean()
+    return tv_c + _tanh_tv(Y, c)
+
+
 def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
     if cfg.r_smooth == "tv":        # diagnostic: plain total variation, mean |dx R| + mean |dy R| over all channels (no weight, no normalisation)
         return (R[..., :, 1:] - R[..., :, :-1]).abs().mean() + (R[..., 1:, :] - R[..., :-1, :]).abs().mean()
     if cfg.r_smooth == "tanh_tv":   # c = r_smooth_c * sigma_hat * F / max(L0, eps): the input noise as the pipeline amplifies it (an approximation), detached
-        if out is None or any(k not in out for k in ("sigma", "F", "L0")):
-            raise ValueError("r_smooth='tanh_tv' needs the start-state terms sigma, F, L0 (pass out=...)")
-        c = (cfg.r_smooth_c * out["sigma"].view(-1, 1, 1, 1) * out["F"] / out["L0"].clamp_min(cfg.eps_div)).detach().clamp_min(1e-6)
-        return _tanh_tv(R, c)
+        return _tanh_tv(R, _amplified_noise_scale(cfg, out))
+    if cfg.r_smooth == "split":     # chroma: plain TV; luma: tanh_tv with the same c
+        return _split_smooth(R, _amplified_noise_scale(cfg, out))
     if cfg.r_smooth != "xexp":
-        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp', 'tv' or 'tanh_tv')")
+        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp', 'tv', 'tanh_tv' or 'split')")
     return xexp_smoothness(R, SimpleNamespace(tv_mean_k=cfg.tv_mean_k, tv_norm_k=cfg.tv_norm_k, tv_xexp_lambda=cfg.tv_xexp_lambda))
 
 

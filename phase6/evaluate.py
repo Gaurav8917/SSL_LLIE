@@ -25,7 +25,7 @@ def main():
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--out_color_balance", default=None, choices=[None, "none", "gray_world", "gray_world_luma"],
                    help="override the output colour balance stored in the run's config (None = use the stored value)")
-    p.add_argument("--out_detail", default=None, choices=[None, "none", "cored"],
+    p.add_argument("--out_detail", default=None, choices=[None, "none", "cored", "cored_luma"],
                    help="override the output detail step stored in the run's config (None = use the stored value)")
     a = p.parse_args()
     cfg = Phase6Config(**json.load(open(os.path.join(os.path.dirname(a.checkpoint), "config.json")))["phase6"])

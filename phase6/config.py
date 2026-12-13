@@ -35,6 +35,7 @@ class Phase6Config:
     tv_xexp_lambda: float = 2.0  # [interim, Version B] Loss 4
     r_smooth: str = "xexp"       # [diagnostic switch; default = the agreed design 2a] form of Loss 4: "xexp" | "tv" (plain total variation of R)
                                  # | "tanh_tv": mean(c * tanh(|dR| / c)) for dx and dy, c = r_smooth_c * sigma_hat * F / L0 per pixel (detached)
+                                 # | "split": plain TV of the two chroma channels (B - Y, R - Y; mean of the two) + tanh_tv of the luma Y of R (weights 1 : 1, one w4 for both)
     rec_loss: str = "l1"         # [diagnostic switch; default = the agreed design] form of L1 and L2: "l1" | "charbonnier"
     charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:
@@ -42,8 +43,9 @@ class Phase6Config:
     out_color_balance: str = "none"    # [output step, default off] "none" | "gray_world" | "gray_world_luma": enhance() scales each colour channel so the three
                                        # channel means are equal (gray_world); gray_world_luma then rescales every pixel back to its own luma, so only the colour
                                        # changes. Uses the output image only, no reference. Not used in training.
-    out_detail: str = "none"           # [output step, default off] "none" | "cored": enhance() adds the fine detail of R_start (R_start - gaussian(R_start, detail_sigma))
-                                       # to R, after removing everything below detail_k * sigma_hat * F / L0 (soft threshold). Image only, no reference. Not used in training.
+    out_detail: str = "none"           # [output step, default off] "none" | "cored" | "cored_luma": enhance() adds the fine detail of R_start (R_start - gaussian(R_start, detail_sigma))
+                                       # to R, after removing everything below detail_k * sigma_hat * F / L0 (soft threshold). "cored_luma" takes the detail of the luma of
+                                       # R_start only and adds it equally to the three channels (no colour detail). Image only, no reference. Not used in training.
     detail_k: float = 4.0              # [fixed by reasoning, not tuned: same band as sigma_r = 4 * sigma_hat] noise threshold of out_detail, in units of sigma_hat
     detail_sigma: float = 2.0          # [fixed before looking] Gaussian scale (pixels) that separates fine detail from the smooth part
     out_bound: Optional[float] = None  # [diagnostic switch; None = unbounded, as agreed] corrections d = b * tanh(d_raw / b)

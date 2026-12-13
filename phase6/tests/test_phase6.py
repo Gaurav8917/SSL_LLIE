@@ -452,6 +452,41 @@ def test_r_smooth_tv_switch():
     assert w4 > 0 and math.isfinite(w4)
 
 
+def test_r_smooth_tanh_tv_hand_value_limits_and_balance():
+    from phase6.losses import _tanh_tv
+    # by hand, one row of one channel: values 0, 0.1, 0.1, 0.5 -> |dx| = 0.1, 0, 0.4 ; c = 0.2 everywhere
+    R = torch.tensor([[[[0.0, 0.1, 0.1, 0.5]]]]).repeat(1, 3, 2, 1)                   # (1, 3, 2, 4); rows identical, so dy = 0
+    c = torch.full((1, 1, 2, 4), 0.2)
+    want_x = np.mean([0.2 * math.tanh(0.1 / 0.2), 0.0, 0.2 * math.tanh(0.4 / 0.2)])  # mean over the 3 dx positions (same in every row and channel)
+    assert abs(float(_tanh_tv(R, c)) - want_x) < 1e-6                                  # the dy part is exactly 0
+    # limits: small gradients behave like TV (gradient ~1), large gradients are nearly free (gradient ~0)
+    for g, lo, hi in ((1e-4, 0.999, 1.0001), (2.0, 0.0, 0.01)):
+        x = torch.tensor([[[[0.0, g]]]], requires_grad=True)
+        _tanh_tv(x, torch.full((1, 1, 1, 2), 0.2)).backward()
+        gr = abs(float(x.grad[0, 0, 0, 1])) * 1.0                                      # one dx position, mean over 1 -> d loss / d x = sech^2(g / c)
+        assert lo <= gr <= hi, (g, gr)
+    # in loss_R_smooth: c is built from sigma, F, L0 and detached
+    cfg = Phase6Config(target="arctan", r_smooth="tanh_tv")
+    x = dark_image(2)
+    st = build_start(x, cfg)
+    Rr = st["R_start"].clone().requires_grad_(True)
+    out = {**st, "R": Rr, "L": st["L_start"]}
+    v = loss_R_smooth(Rr, cfg, out)
+    c = (cfg.r_smooth_c * st["sigma"].view(-1, 1, 1, 1) * st["F"] / st["L0"].clamp_min(cfg.eps_div)).clamp_min(1e-6)
+    assert abs(float(v) - float(_tanh_tv(st["R_start"], c))) < 1e-7
+    assert float(loss_R_smooth(torch.full((1, 3, 8, 8), 0.4), cfg, {"sigma": torch.ones(1), "F": torch.full((1, 1, 8, 8), 0.5), "L0": torch.full((1, 1, 8, 8), 0.2)})) == 0.0
+    try:
+        loss_R_smooth(Rr, cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("tanh_tv without start-state terms accepted")
+    assert Phase6Config().r_smooth == "xexp" and Phase6Config().r_smooth_c == 4.0           # defaults unchanged
+    cfg2 = Phase6Config(target="arctan", r_smooth="tanh_tv", rec_tol=4.0)
+    w4 = set_w4(dark_image(2), cfg2, verbose=False)                                       # the 8b rule runs with this form
+    assert w4 > 0 and math.isfinite(w4)
+
+
 def test_gray_world_output_step():
     R = torch.rand(2, 3, 6, 7, generator=torch.Generator().manual_seed(8)) * 0.5 + 0.2          # no clipping expected
     out = color_balance(R, "gray_world")

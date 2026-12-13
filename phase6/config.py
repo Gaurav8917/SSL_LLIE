@@ -29,10 +29,12 @@ class Phase6Config:
     theta: float = 0.1           # [base] edge weight exp(-theta |grad R|) inside Loss 3
     w3_mean_k: int = 5           # [interim] mean filter on R before its gradient in Loss 3 (same size as Loss 4's)
     detach_w3: bool = True       # [interim, user did not answer] the Loss 3 weight carries no gradient into R
+    r_smooth_c: float = 4.0      # [fixed by reasoning, not tuned: the same noise band as sigma_r and detail_k] scale c of r_smooth="tanh_tv", in units of sigma_hat * F / L0
     tv_mean_k: int = 5           # [interim, Version B] Loss 4
     tv_norm_k: int = 7           # [interim, Version B] Loss 4
     tv_xexp_lambda: float = 2.0  # [interim, Version B] Loss 4
     r_smooth: str = "xexp"       # [diagnostic switch; default = the agreed design 2a] form of Loss 4: "xexp" | "tv" (plain total variation of R)
+                                 # | "tanh_tv": mean(c * tanh(|dR| / c)) for dx and dy, c = r_smooth_c * sigma_hat * F / L0 per pixel (detached)
     rec_loss: str = "l1"         # [diagnostic switch; default = the agreed design] form of L1 and L2: "l1" | "charbonnier"
     charb_eps: float = 1e-3      # [interim] Charbonnier epsilon: sqrt(e^2 + eps^2) - eps (zero at e = 0, smooth there)
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:

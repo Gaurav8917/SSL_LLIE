@@ -66,3 +66,11 @@ Measured (3 seeds, mean, 50 validation images, with colour-only gray-world after
 edge kept 0.325 -> 0.439 (reference 1.000); flat-area detail 0.0169 -> 0.0173. Not verified: per-seed gains; behaviour on eval15.
 Same variant without coring (k = 0): edge kept 1.018 but flat detail 0.0518 and SSIM(RGB) 0.5885 (grain).
 `evaluate.py --out_color_balance gray_world_luma --out_detail cored` applies both to a finished run.
+
+## Loss 4 form `tanh_tv` (`--r_smooth tanh_tv`, `--r_smooth_c`)
+L4 = mean(c * tanh(|dx R| / c)) + mean(c * tanh(|dy R| / c)), c = r_smooth_c * sigma_hat * F / max(L0, eps) per pixel (detached; r_smooth_c = 4,
+fixed by reasoning: the same band as sigma_r and detail_k, not tuned). Small gradients (< c) are pulled like total variation (gradient 1),
+large gradients (> c) are almost free, so strong edges are not flattened. Why: with plain TV the trained R keeps 32.5% of the reference's strong-edge
+gradient (R_start 92.4%), see the cored-detail section. c is an approximation of the input noise as the pipeline amplifies it; not verified.
+w4 must be recalculated (8b) for this form. Synthetic check only so far (tests; a 2-epoch CPU run trains and w4 = 0.2221 on 32 synthetic images);
+nothing measured on LOL yet. Default stays `xexp`.

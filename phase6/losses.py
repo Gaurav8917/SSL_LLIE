@@ -48,17 +48,32 @@ def loss_L_smooth(L, R, cfg: Phase6Config):
     return (lx * torch.exp(-cfg.theta * gx)).mean() + (ly * torch.exp(-cfg.theta * gy)).mean()
 
 
-def loss_R_smooth(R, cfg: Phase6Config):
+def _tanh_tv(R, c):
+    """mean( c * tanh(|dx R| / c) ) + mean( c * tanh(|dy R| / c) ); c (B,1,H,W) is averaged over the two pixels of each difference.
+    For |d| << c this is the total variation (gradient 1); for |d| >> c the pull fades to 0, so strong edges are not flattened."""
+    cx = 0.5 * (c[..., :, 1:] + c[..., :, :-1])
+    cy = 0.5 * (c[..., 1:, :] + c[..., :-1, :])
+    dx = (R[..., :, 1:] - R[..., :, :-1]).abs()
+    dy = (R[..., 1:, :] - R[..., :-1, :]).abs()
+    return (cx * torch.tanh(dx / cx)).mean() + (cy * torch.tanh(dy / cy)).mean()
+
+
+def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
     if cfg.r_smooth == "tv":        # diagnostic: plain total variation, mean |dx R| + mean |dy R| over all channels (no weight, no normalisation)
         return (R[..., :, 1:] - R[..., :, :-1]).abs().mean() + (R[..., 1:, :] - R[..., :-1, :]).abs().mean()
+    if cfg.r_smooth == "tanh_tv":   # c = r_smooth_c * sigma_hat * F / max(L0, eps): the input noise as the pipeline amplifies it (an approximation), detached
+        if out is None or any(k not in out for k in ("sigma", "F", "L0")):
+            raise ValueError("r_smooth='tanh_tv' needs the start-state terms sigma, F, L0 (pass out=...)")
+        c = (cfg.r_smooth_c * out["sigma"].view(-1, 1, 1, 1) * out["F"] / out["L0"].clamp_min(cfg.eps_div)).detach().clamp_min(1e-6)
+        return _tanh_tv(R, c)
     if cfg.r_smooth != "xexp":
-        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp' or 'tv')")
+        raise ValueError(f"unknown r_smooth {cfg.r_smooth!r} (use 'xexp', 'tv' or 'tanh_tv')")
     return xexp_smoothness(R, SimpleNamespace(tv_mean_k=cfg.tv_mean_k, tv_norm_k=cfg.tv_norm_k, tv_xexp_lambda=cfg.tv_xexp_lambda))
 
 
 def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
     return {"L1": loss_rec(out["R"], out["L"], image, cfg, out.get("sigma")), "L2": loss_anchor(out["R"], out["F"], cfg),
-            "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg)}
+            "L3": loss_L_smooth(out["L"], out["R"], cfg), "L4": loss_R_smooth(out["R"], cfg, out)}
 
 
 def total_loss(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:

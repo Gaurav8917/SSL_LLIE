@@ -213,3 +213,9 @@ baseline (edge keep) vs L7 model: clipped pixels in R 0.04% vs 7.54%; mean |R - 
 mean luma of R 0.493 vs 0.560 (R_start 0.468). The L7 model clips many pixels and drifts bright, but its contrast is HIGHER and it passes MORE noise (noise and contrast both rose ~1.4x), so
 "it satisfies L7 by compressing / ignoring the input" is not supported. The cause of the instability stays unknown (the observed drift is not the direction L7's own gradient pushes).
 Agreed limit: one verification and one redesign; verification did not confirm, so no redesign. L7 stays off (switch kept).
+
+### Noise-corrected statistics targets (LA local std, LB gradient distribution): FAILED the pre-set rule, not built (`diag_detail_targets`, eval15, native)
+Mean local std (7x7) / reference: R_start raw 1.26, Lee target 0.42, ours 0.80, S2UNet 0.88. Gradient: corrected 0.42, ours 0.69, S2UNet 0.72; Wasserstein-1 to the reference's gradient distribution: corrected 0.0579, ours 0.0330, S2UNet 0.0320.
+The variance subtraction is ill-conditioned: in the medium band the implied noise scale (0.116) is almost the whole local std of R_start (0.122), so the target is far too low. Also: ours and S2UNet have almost the same gradient distribution,
+so the amount of detail is not the main difference.
+CORRECTION of an earlier statement: "85% of the error lies in the weak/medium gradient bands" is not evidence of a lack of detail there. Those bands are 90% of the pixels, so 85% of the error is proportional, not concentrated.

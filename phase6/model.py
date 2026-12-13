@@ -99,6 +99,13 @@ def _luma(x: torch.Tensor) -> torch.Tensor:
     return (x * w).sum(dim=1, keepdim=True)
 
 
+def exposure_hold(R: torch.Tensor, R_start: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+    """Per image: R * (mean luma of R_start / mean luma of R), clamped to [0, 1]. Uses the start state only (no reference)."""
+    ys = luma_bt601(R_start.clamp(0.0, 1.0)).mean(dim=(1, 2, 3), keepdim=True)
+    y = luma_bt601(R).mean(dim=(1, 2, 3), keepdim=True).clamp_min(eps)
+    return (R * (ys / y)).clamp(0.0, 1.0)
+
+
 def color_balance(R: torch.Tensor, mode: str = "none", eps: float = 1e-4) -> torch.Tensor:
     """Reference-free colour balance of the OUTPUT image. 'gray_world': channel c is scaled by mean_all / mean_c (per image), then clamped
     to [0, 1]. 'gray_world_luma': the same, then every pixel is rescaled so its luma is what it was before (only the colour changes), clamped.
@@ -168,6 +175,10 @@ class Phase6Net(nn.Module):
         """The enhanced image is R, not R * L."""
         out = self(image)
         R = out["R"].clamp(0.0, 1.0)
+        if self.cfg.out_exposure == "hold":
+            R = exposure_hold(R, out["R_start"])               # first output step: the exposure is fixed before detail / colour steps
+        elif self.cfg.out_exposure != "none":
+            raise ValueError(f"unknown out_exposure {self.cfg.out_exposure!r} (use 'none' or 'hold')")
         if self.cfg.out_detail == "cored":
             R = add_cored_detail(R, out, self.cfg)             # detail first, then the colour step (the order that was measured)
         elif self.cfg.out_detail == "cored_luma":

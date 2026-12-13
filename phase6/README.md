@@ -142,3 +142,11 @@ At R = R_start the term and its gradient are exactly 0, so the start state stays
 Weight (rule fixed in advance, `balance.set_w6`): at R_start shifted up by +0.05 (all channels), set w6 = w4 * |grad L4 at R_start| / |grad L6|. Stored in config.json.
 Why: `diag_exposure` showed the network lifts mean luma by +0.028 (R_start 0.468 -> R 0.496; reference 0.453), in all 15 eval15 images; `diag_rescale` (R rescaled per image to R_start's mean luma, no training) gave PSNR(RGB) 19.588 -> 20.049 and SSIM(RGB) 0.7611 -> 0.7638 for the seed-42 baseline model.
 Test plan and gate (fixed before running): resize 256, cosine, 30 epochs, split loss, seeds 42/43/44, against the baseline mean 19.568 / 0.7597; keep only if the mean PSNR(RGB) gain is above 0.30 dB and the mean SSIM(RGB) is not below 0.7577. Afterwards run `diag_rescale` on one L6 model: if L6 works, the rescale gain should be close to 0.
+
+
+## Output step: exposure hold (switch, off by default)
+
+`--out_exposure hold` (train.py, stored in config.json) or `python -m phase6.evaluate ... --out_exposure hold` on any existing checkpoint (override). Per image: R <- clamp(R * mean_luma(R_start) / mean_luma(R), 0, 1), BT.601 luma, R_start clamped to [0, 1]. First output step (before the detail / colour steps). Reference-free and without a parameter.
+It copies the formula's exposure; R_start's own exposure error stays (mean |error of the image mean| 0.075 on eval15). Clipping can occur where the gain is above 1.
+Why: the trained network lifts mean luma by +0.028 (diag_exposure), and rescaling it back (diag_rescale, no training) gave PSNR(RGB) / SSIM(RGB) on three baseline seeds: 19.588/0.7611 -> 20.049/0.7638, 19.557/0.7593 -> 20.011/0.7619, 19.558/0.7587 -> 20.019/0.7617 (mean 19.568/0.7597 -> 20.027/0.7625).
+Disclosure for the paper: this idea came from diagnostics that read the eval15 reference (diag_exposure, diag_rescale); eval15 is also the comparison set. Training Loss 6 (--bright_keep) to learn the same thing did not work (mean 19.266/0.7509 over 3 seeds).

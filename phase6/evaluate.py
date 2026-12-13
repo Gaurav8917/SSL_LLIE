@@ -27,10 +27,14 @@ def main():
                    help="override the output colour balance stored in the run's config (None = use the stored value)")
     p.add_argument("--out_detail", default=None, choices=[None, "none", "cored", "cored_luma"],
                    help="override the output detail step stored in the run's config (None = use the stored value)")
+    p.add_argument("--out_exposure", default=None, choices=[None, "none", "hold"],
+                   help="override the output exposure step stored in the run's config (None = use the stored value)")
     a = p.parse_args()
     cfg = Phase6Config(**json.load(open(os.path.join(os.path.dirname(a.checkpoint), "config.json")))["phase6"])
     if a.out_color_balance is not None:
         cfg.out_color_balance = a.out_color_balance
+    if a.out_exposure is not None:
+        cfg.out_exposure = a.out_exposure
     if a.out_detail is not None:
         cfg.out_detail = a.out_detail
     dev = torch.device(a.device)

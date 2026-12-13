@@ -44,6 +44,7 @@ class Phase6Config:
     rec_tol: Optional[float] = None    # [D1 = 4.0 chosen after the no-training test; None = base L1] L1 only counts error beyond rec_tol * sigma_hat:
                                        # mean(max(|R*L - I| - rec_tol * sigma_hat, 0)); sigma_hat has the intensity scale of I
     out_color_balance: str = "none"    # [output step, default off] "none" | "gray_world" | "gray_world_luma": enhance() scales each colour channel so the three
+    out_exposure: str = "none"   # [output step, default off = the agreed design] "hold": per image, scale R so its mean BT.601 luma equals that of R_start (the formula's exposure), then clamp to [0,1]. Reference-free, no parameter
                                        # channel means are equal (gray_world); gray_world_luma then rescales every pixel back to its own luma, so only the colour
                                        # changes. Uses the output image only, no reference. Not used in training.
     out_detail: str = "none"           # [output step, default off] "none" | "cored" | "cored_luma": enhance() adds the fine detail of R_start (R_start - gaussian(R_start, detail_sigma))

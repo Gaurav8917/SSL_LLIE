@@ -750,6 +750,38 @@ def test_bright_keep_hand_value_rest_point_and_weight_rule():
     assert Phase6Config().bright_keep is False and Phase6Config().w6 is None
 
 
+def test_exposure_hold_hand_value_switch_and_default():
+    from phase6.model import exposure_hold
+    Rs = torch.full((2, 3, 4, 4), 0.2)
+    R = torch.cat([torch.full((1, 3, 4, 4), 0.4), torch.full((1, 3, 4, 4), 0.1)])
+    out = exposure_hold(R, Rs)                                                          # grey: luma = the grey value -> scaled to mean 0.2 each
+    assert float((out - 0.2).abs().max()) < 1e-5
+    R2 = torch.rand(2, 3, 8, 8) * 0.5 + 0.25                                            # same mean luma as R_start after the step (no clipping here)
+    Rs2 = torch.rand(2, 3, 8, 8) * 0.5 + 0.25
+    o = exposure_hold(R2, Rs2)
+    from phase6.model import luma_bt601
+    if float(o.max()) < 1.0:
+        assert float((luma_bt601(o).mean(dim=(1, 2, 3)) - luma_bt601(Rs2).mean(dim=(1, 2, 3))).abs().max()) < 1e-5
+    assert float(o.min()) >= 0.0 and float(o.max()) <= 1.0
+    # enhance: default "none" is unchanged; "hold" equals exposure_hold(R) of the same forward pass; unknown value is rejected
+    x = dark_image(2)
+    m0 = Phase6Net(Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0)).eval()
+    m1 = Phase6Net(Phase6Config(target="arctan", r_smooth="split", rec_tol=4.0, out_exposure="hold")).eval()
+    m1.load_state_dict(m0.state_dict())
+    with torch.no_grad():
+        out = m0(x)
+        assert torch.equal(m0.enhance(x), out["R"].clamp(0, 1))
+        assert torch.allclose(m1.enhance(x), exposure_hold(out["R"].clamp(0, 1), out["R_start"]))
+    bad = Phase6Net(Phase6Config(target="arctan", out_exposure="x")).eval()
+    try:
+        bad.enhance(x)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown out_exposure accepted")
+    assert Phase6Config().out_exposure == "none"
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

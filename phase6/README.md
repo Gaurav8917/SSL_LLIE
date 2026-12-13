@@ -102,3 +102,9 @@ With these given, every epoch the whole test set (e.g. eval15, `--test_size 0` =
 `| TEST(native) PSNR(RGB) .. SSIM(RGB) .. PSNR(Y) .. SSIM(Y) ..` (also in train_log.txt), and every `--show_every` epochs the panel prints PSNR/SSIM of the panel image itself (`this image: ...`, at the size the model sees:
 256x256 in the resize recipe). Display only: nothing is chosen from these numbers; with `--val_count 0` the model that counts is the last epoch.
 `--show_low_dir/--show_high_dir/--show_image` put one image of another folder (e.g. eval15 `778.png`) into the panel.
+
+
+## Optional cosine learning-rate schedule
+
+`--lr_schedule cosine` (default `none` = constant lr, as in every earlier run). The lr falls from `--lr` to `--lr_min` (default 0) over all epochs, stepped once per epoch; each epoch line then ends with the lr used in that epoch.
+Reason: a random-crop run (constant lr 3e-3) was healthy until epoch 28 of 30 and then collapsed (TEST PSNR(RGB) 4.7). The cause is not proven; the schedule is one remedy to test. Also: the epoch line now shows a display-only warning when L_total grows more than 2x from the previous epoch.

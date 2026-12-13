@@ -41,6 +41,9 @@ def parse_args():
     p.add_argument("--batch_size", type=int, default=16)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight_decay", type=float, default=0.01)
+    p.add_argument("--lr_schedule", choices=["none", "cosine"], default="none",
+                   help="none = constant lr (default, as in all earlier runs); cosine = lr falls from --lr to --lr_min over all epochs, stepped once per epoch")
+    p.add_argument("--lr_min", type=float, default=0.0, help="final lr of the cosine schedule")
     p.add_argument("--patch_size", type=int, default=256)
     p.add_argument("--num_workers", type=int, default=2)
     p.add_argument("--seed", type=int, default=42)
@@ -181,6 +184,8 @@ def main():
         return
     model = Phase6Net(cfg).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.999), weight_decay=args.weight_decay)
+    scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=args.lr_min)
+                 if args.lr_schedule == "cosine" else None)
     print(f"Data: crop_mode={args.crop_mode} (" + ("native resolution, random %dx%d crops, whole validation images)" % (args.patch_size, args.patch_size)
           if native else "images resized to %dx%d)" % (args.patch_size, args.patch_size)))
     print(f"Device {device} | training images {len(train_set)} (validation split {len(val_names)}) | params {count_parameters(model):,}")
@@ -233,6 +238,9 @@ def main():
             if show_name:
                 best_model = copy.deepcopy(model).eval()
             line += "   <- best (validation loss)"
+        if scheduler is not None:
+            line += f"  lr={optimizer.param_groups[0]['lr']:.2e}"       # lr used in THIS epoch
+            scheduler.step()
         lt = meters["L_total"].avg
         if epoch > 0 and lt > 2.0 * prev_lt:                              # display-only warning, nothing is changed or chosen by it
             line += f"   <-- WARNING: L_total jumped x{lt / prev_lt:.1f} (training may be unstable)"

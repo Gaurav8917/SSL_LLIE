@@ -12,7 +12,7 @@ import torch.nn as nn
 import torch.nn.functional as Fn
 
 from .config import Phase6Config
-from .prep import build_start
+from .prep import add_consist_noise, build_start
 
 
 def project_st(x: torch.Tensor, lo: float, hi: float) -> torch.Tensor:
@@ -208,3 +208,12 @@ class Phase6Net(nn.Module):
         elif self.cfg.out_detail != "none":
             raise ValueError(f"unknown out_detail {self.cfg.out_detail!r} (use 'none', 'cored' or 'cored_luma')")
         return color_balance(R, self.cfg.out_color_balance)
+
+
+def forward_for_loss(model: "Phase6Net", image: torch.Tensor, generator=None) -> dict:
+    """model(image); with cfg.consist also R of the noisy image (key "R_consist", trained through) for Loss 7. The clean R stays the detached target in the loss."""
+    out = model(image)
+    if model.cfg.consist:
+        noisy = add_consist_noise(image, out["sigma"].detach(), model.cfg.consist_noise, generator)
+        out["R_consist"] = model(noisy)["R"]
+    return out

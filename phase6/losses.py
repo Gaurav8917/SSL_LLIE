@@ -139,6 +139,11 @@ def loss_bright_keep(R, cfg: Phase6Config, out: dict):
     return (d ** 2).mean()
 
 
+def loss_consist(R_noisy, R_clean):
+    """Loss 7: mean | R(I + noise) - R(I) |, R(I) detached (the target). Not zero at the start state (the noise is in R_start of the noisy input)."""
+    return (R_noisy - R_clean.detach()).abs().mean()
+
+
 def loss_R_smooth(R, cfg: Phase6Config, out: dict = None):
     if cfg.smooth_gate not in ("none", "coherence"):
         raise ValueError(f"unknown smooth_gate {cfg.smooth_gate!r} (use 'none' or 'coherence')")
@@ -169,6 +174,8 @@ def raw_terms(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
         res["L5"] = loss_edge_keep(out["R"], cfg, out)
     if cfg.bright_keep:
         res["L6"] = loss_bright_keep(out["R"], cfg, out)
+    if cfg.consist and "R_consist" in out:
+        res["L7"] = loss_consist(out["R_consist"], out["R"])
     return res
 
 
@@ -180,7 +187,11 @@ def total_loss(out: dict, image: torch.Tensor, cfg: Phase6Config) -> dict:
         raise ValueError("cfg.w5 is not set: run balance.set_w5(...) first, or pass --w5")
     if cfg.bright_keep and cfg.w6 is None:
         raise ValueError("cfg.w6 is not set: run balance.set_w6(...) first, or pass --w6")
-    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4, "L5": cfg.w5, "L6": cfg.w6}
+    if cfg.consist and cfg.w7 is None:
+        raise ValueError("cfg.w7 is not set: run balance.set_w7(...) first, or pass --w7")
+    if cfg.consist and "R_consist" not in out:
+        raise ValueError("cfg.consist is on: build `out` with model.forward_for_loss (it adds R_consist)")
+    w = {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4, "L5": cfg.w5, "L6": cfg.w6, "L7": cfg.w7}
     res = {"L_total": sum(w[k] * v for k, v in raw.items())}
     res.update({k: v.detach() for k, v in raw.items()})
     return res

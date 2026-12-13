@@ -189,3 +189,14 @@ floor = sigma_hat * F / L0 (the amplified noise, c / r_smooth_c). The chroma TV 
 Measurement first (no training, `diag_coherence`; reference only names the bands): go on only if the mean gate in the reference's median-90% band is at least
 0.10 lower than in its below-median band. Then ONE seed-42 run, scored with `eval_official`: keep only if PSNR rises >= 0.10 dB and SSIM >= 0.005 over
 edge-keep + hold seed 42 (20.0997 / 0.7664). Not verified: all of this on real data.
+
+## Loss 7: noise consistency (`--consist true`; 2026-12-13)
+Why: coherence gating failed its pre-set rule (gate difference +0.049 < 0.10), the eval15 curve of the edge-keep run is flat after epoch ~16-20 (so more epochs of the same loss are not
+expected to help; not tested), and S2UNet's own ablation (paper text) shows its consistency loss is worth 0.29 dB / 0.027 SSIM on LOL (20.14 / 0.761 without Lcon; Gaussian instead of Poisson noise
+20.22 / 0.771). That is the size of our gap (0.33 dB / 0.021 SSIM). The idea comes from S2UNet and must be said so in the paper; this version is ours: noise at the image's own estimated level
+(Immerkaer sigma_hat of max-RGB, reference-free), no gamma pair, one-sided detached target, no change to the architecture.
+Change: per step the model also runs on I' = clamp(I + n), n ~ N(0, sigma_hat^2 * I_c / mean(I)) ("signal", default; "gauss" = sigma_hat^2), fresh noise each step.
+L7 = mean | R(I') - R(I).detach() |. Weight (rule fixed in advance, same form as w5/w6): w7 = w4 |grad L4| / |grad L7| at the start state of the noisy input (R_start(I') against R_start(I)),
+fixed seed; (synthetic smoke run printed w7 = 0.47; real value is printed by train.py). Cost: two forward passes per step. Validation loss uses a fixed noise seed.
+Gate (before the run): ONE seed-42 run, same recipe as the edge-keep run (+ `--consist true`), scored with `eval_official --out_exposure hold`; keep only if PSNR >= +0.10 dB and SSIM >= +0.005
+over 20.0997 / 0.7664 (edge keep + hold, seed 42). Not verified: everything on real data. The sign of the effect on our architecture is unknown; S2UNet's ablation is on its own network.

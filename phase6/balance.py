@@ -9,13 +9,14 @@ gradient of constant size, so this shows how strong each term pulls on a state t
 import torch
 
 from .config import Phase6Config
-from .losses import loss_bright_keep, loss_edge_keep, loss_R_smooth, raw_terms
+from .losses import loss_bright_keep, loss_consist, loss_edge_keep, loss_R_smooth, raw_terms
 from .model import gaussian_blur, project_st
-from .prep import build_start
+from .prep import add_consist_noise, build_start
 
 W_OF = lambda cfg: {"L1": cfg.w1, "L2": cfg.w2, "L3": cfg.w3, "L4": cfg.w4 if cfg.w4 is not None else 1.0,
                     "L5": cfg.w5 if cfg.w5 is not None else 1.0,
-                    "L6": cfg.w6 if cfg.w6 is not None else 1.0}
+                    "L6": cfg.w6 if cfg.w6 is not None else 1.0,
+                    "L7": cfg.w7 if cfg.w7 is not None else 1.0}
 
 
 def term_gradient_norms(image: torch.Tensor, cfg: Phase6Config, perturb: bool = False, seed: int = 0) -> dict:
@@ -124,3 +125,32 @@ def set_w6(images: torch.Tensor, cfg: Phase6Config, shift: float = 0.05, batch: 
     if verbose:
         print(f"[balance] Loss 6 at R_start + {shift}: |grad L4|={n4:.3e} |grad L6|={n6:.3e} -> w6 = {cfg.w6:.4f} (fixed from now on)")
     return cfg.w6
+
+
+def set_w7(images: torch.Tensor, cfg: Phase6Config, batch: int = 8, seed: int = 0, verbose: bool = True) -> float:
+    """Weight of Loss 7 (noise consistency). Rule fixed in advance, same form as w5 / w6: at the start state of the NOISY input
+    (R = R_start(I + noise), target R_start(I), noise as in training, fixed seed)
+        w7 = w4 * |grad_R L4| / |grad_R L7|      (L4 at the exact start state of the clean input; L2 norm of the batch-mean-loss gradient w.r.t. R, averaged over batches)
+    so that w7 * L7 and w4 * L4 pull with the same gradient norm. Needs cfg.w4. Stores and returns w7."""
+    if cfg.w4 is None:
+        raise RuntimeError("set_w4 first: w7 is defined relative to w4")
+    g = torch.Generator().manual_seed(seed)
+    n4, n7, k = 0.0, 0.0, 0
+    for i in range(0, images.shape[0], batch):
+        x = images[i:i + batch]
+        st = build_start(x, cfg)
+        R4 = st["R_start"].detach().clone().requires_grad_(True)
+        g4 = torch.autograd.grad(loss_R_smooth(R4, cfg, {**st}), R4)[0]
+        st2 = build_start(add_consist_noise(x, st["sigma"], cfg.consist_noise, g), cfg)
+        R7 = st2["R_start"].detach().clone().requires_grad_(True)
+        g7 = torch.autograd.grad(loss_consist(R7, st["R_start"]), R7)[0]
+        n4 += float(g4.norm())
+        n7 += float(g7.norm())
+        k += 1
+    n4, n7 = n4 / k, n7 / k
+    if not (n4 > 0 and n7 > 0):
+        raise RuntimeError(f"cannot balance Loss 7: gradient norms L4={n4:.3e}, L7={n7:.3e}")
+    cfg.w7 = float(cfg.w4 * n4 / n7)
+    if verbose:
+        print(f"[balance] Loss 7 at the start state of the noisy input ({cfg.consist_noise} noise at sigma_hat): |grad L4|={n4:.3e} |grad L7|={n7:.3e} -> w7 = {cfg.w7:.4f} (fixed from now on)")
+    return cfg.w7

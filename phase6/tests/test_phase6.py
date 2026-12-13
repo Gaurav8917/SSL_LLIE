@@ -847,6 +847,62 @@ def test_coherence_gate_values_switch_default_and_balance():
     assert set_w4(x, cfg2, verbose=False) > 0 and math.isfinite(cfg2.w4)
 
 
+def test_noise_consistency_loss_noise_weight_rule_and_default():
+    from phase6.balance import set_w7
+    from phase6.losses import loss_consist
+    from phase6.model import forward_for_loss
+    from phase6.prep import add_consist_noise
+    # loss: hand value, target detached, zero when equal
+    a = torch.tensor([[[[0.5, 0.2]]]]); b = torch.tensor([[[[0.4, 0.5]]]], requires_grad=True)
+    t = torch.tensor([[[[0.5, 0.2]]]], requires_grad=True)
+    v = loss_consist(b, t); assert abs(float(v) - 0.5 * (0.1 + 0.3)) < 1e-7
+    v.backward(); assert t.grad is None or float(t.grad.abs().sum()) == 0.0 and b.grad is not None
+    assert float(loss_consist(a, a)) == 0.0
+    # noise: repeatable with a seed, clamped, level ~ sigma_hat, signal-dependent grows with the pixel value, gauss does not
+    x = torch.rand(2, 3, 64, 64) * 0.3 + 0.2
+    sig = torch.tensor([0.02, 0.05])
+    n1 = add_consist_noise(x, sig, "signal", torch.Generator().manual_seed(1)); n2 = add_consist_noise(x, sig, "signal", torch.Generator().manual_seed(1))
+    assert torch.equal(n1, n2) and float(n1.min()) >= 0.0 and float(n1.max()) <= 1.0
+    d = (n1 - x)
+    assert abs(float(d[0].std()) / 0.02 - 1.0) < 0.35 and abs(float(d[1].std()) / 0.05 - 1.0) < 0.35, (float(d[0].std()), float(d[1].std()))
+    hi, lo = x > x.median(), x <= x.median()
+    assert float(d[hi].std()) > float(d[lo].std())
+    dg = add_consist_noise(x, sig, "gauss", torch.Generator().manual_seed(1)) - x
+    assert abs(float(dg[hi].std()) / float(dg[lo].std()) - 1.0) < 0.1
+    try:
+        add_consist_noise(x, sig, "poisson")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown noise mode accepted")
+    # in the loss: off by default (no L7, no extra forward); on needs w7 and the noisy pass; the weight rule gives a finite positive number
+    base = dict(target="arctan", r_smooth="split", rec_tol=4.0)
+    cfg = Phase6Config(**base, consist=True)
+    assert Phase6Config().consist is False and Phase6Config().w7 is None and Phase6Config().consist_noise == "signal"
+    xi = dark_image(2); model = Phase6Net(cfg)
+    out = forward_for_loss(model, xi, torch.Generator().manual_seed(0))
+    assert "R_consist" in out and "R_consist" not in forward_for_loss(Phase6Net(Phase6Config(**base)), xi)
+    set_w4(xi, cfg, verbose=False)
+    try:
+        total_loss(out, xi, cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("consist without w7 accepted")
+    w7 = set_w7(xi, cfg, verbose=False)
+    assert w7 > 0 and math.isfinite(w7)
+    terms = total_loss(out, xi, cfg)
+    assert "L7" in terms and float(terms["L7"]) > 0 and math.isfinite(float(terms["L_total"]))
+    terms["L_total"].backward()                                          # gradient reaches the network through the noisy pass
+    assert all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
+    try:
+        total_loss(model(xi), xi, cfg)                                   # without the noisy pass it must refuse
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("consist without R_consist accepted")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

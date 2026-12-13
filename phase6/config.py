@@ -61,6 +61,9 @@ class Phase6Config:
     w6: Optional[float] = None   # [rule fixed in advance] None = calculated once (balance.set_w6): w6 * |grad L6| = w4 * |grad L4| at the start state shifted up by +0.05 (5% of full range)
     smooth_gate: str = "none"    # [switch, default off = the agreed design] "coherence": the luma part of Loss 4 (split) is weighted by 1 - coherence of the structure tensor of R_start (smooth less along coherent structure)
     gate_sigma: float = 2.0      # [fixed by reasoning: the same sigma as detail_sigma] Gaussian window of the structure tensor, in pixels
+    consist: bool = False        # [switch, default off = the agreed design] Loss 7: R of the input plus synthetic noise must equal R of the input (the first is trained, the second is the detached target)
+    w7: Optional[float] = None   # [rule fixed in advance] None = calculated once (balance.set_w7): w7 * |grad L7| = w4 * |grad L4| at the start state of the noisy input
+    consist_noise: str = "signal"  # [fixed by reasoning] "signal": variance sigma_hat^2 * I_c / mean(I) (grows with the pixel value, Poisson-like); "gauss": variance sigma_hat^2. Level = sigma_hat of the image itself (not tuned)
     balance_ratio: float = 1.0   # [interim] w4 is set so that w4*|grad L4| = ratio * w3*|grad L3| at the start state
     balance_images: int = 32     # [interim] number of training images used for that calculation
 

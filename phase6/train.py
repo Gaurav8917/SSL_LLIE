@@ -21,10 +21,10 @@ from s2unet.utils import AverageMeter, count_parameters, psnr, save_checkpoint, 
 
 from phase5.data import NamedLowDataset, NamedPairDataset, make_split, save_split
 from .data import NativeDataset
-from .balance import set_w4, set_w5, set_w6
+from .balance import set_w4, set_w5, set_w6, set_w7
 from .config import Phase6Config
 from .losses import total_loss
-from .model import Phase6Net
+from .model import Phase6Net, forward_for_loss
 
 
 def parse_args():
@@ -93,7 +93,7 @@ def validation_loss(model, dataset, cfg, device):
     meter = AverageMeter()
     for i in range(len(dataset)):
         low = dataset[i]["low"].unsqueeze(0).to(device)
-        meter.update(total_loss(model(low), low, cfg)["L_total"].item())
+        meter.update(total_loss(forward_for_loss(model, low, torch.Generator().manual_seed(0)), low, cfg)["L_total"].item())
     model.train(was)
     return meter.avg
 
@@ -175,7 +175,7 @@ def main():
                     else NamedPairDataset(args.train_dir, args.train_high_dir, [show_name], args.patch_size))
         print(f"NOTE: no validation split, so the panel shows the training image {show_name} (not an unseen image).")
 
-    if cfg.w4 is None or (cfg.edge_keep and cfg.w5 is None) or (cfg.bright_keep and cfg.w6 is None):
+    if cfg.w4 is None or (cfg.edge_keep and cfg.w5 is None) or (cfg.bright_keep and cfg.w6 is None) or (cfg.consist and cfg.w7 is None):
         n = min(cfg.balance_images, len(train_set))
         imgs = torch.stack([calib_set[i]["low"] for i in range(n)]).to(device)
         if cfg.w4 is None:                                # decision 8b: from the exact start state of training images, then fixed
@@ -187,6 +187,9 @@ def main():
         if cfg.bright_keep and cfg.w6 is None:            # Loss 6: from the start state shifted by +0.05, relative to w4, then fixed
             print(f"Calculating w6 (Loss 6) from {n} training images ...")
             set_w6(imgs, cfg)
+        if cfg.consist and cfg.w7 is None:                # Loss 7: from the start state of the noisy input, relative to w4, then fixed
+            print(f"Calculating w7 (Loss 7) from {n} training images ...")
+            set_w7(imgs, cfg)
     if args.calibrate_only:
         return
     model = Phase6Net(cfg).to(device)
@@ -199,7 +202,7 @@ def main():
     print("Start: sigma_r = %.1f x sigma_hat (Immerkaer on max-RGB) | bilateral radius %d sigma_s %.1f | eps_div %.0e"
           % (cfg.sigma_k, cfg.bil_radius, cfg.bil_sigma_s, cfg.eps_div))
     print(f"Switches: rec_loss={cfg.rec_loss} (eps {cfg.charb_eps}) | rec_tol={cfg.rec_tol} | out_bound={cfg.out_bound} | grad_clip={args.grad_clip}  (defaults = the agreed design)")
-    print(f"Loss weights (fixed): w1={cfg.w1} w2={cfg.w2} w3={cfg.w3} (theta {cfg.theta}, detach {cfg.detach_w3}) w4={cfg.w4:.4f}" + (f" w5={cfg.w5:.4f} (edge keeping on)" if cfg.edge_keep else "") + (f" w6={cfg.w6:.4f} (brightness keeping on)" if cfg.bright_keep else ""))
+    print(f"Loss weights (fixed): w1={cfg.w1} w2={cfg.w2} w3={cfg.w3} (theta {cfg.theta}, detach {cfg.detach_w3}) w4={cfg.w4:.4f}" + (f" w5={cfg.w5:.4f} (edge keeping on)" if cfg.edge_keep else "") + (f" w6={cfg.w6:.4f} (brightness keeping on)" if cfg.bright_keep else "") + (f" w7={cfg.w7:.4f} (noise consistency on, {cfg.consist_noise} noise)" if cfg.consist else ""))
     with open(os.path.join(args.out_dir, "config.json"), "w") as fh:
         json.dump({"phase6": cfg.to_dict(), "args": vars(args)}, fh, indent=2)
     log_path = os.path.join(args.out_dir, "train_log.txt")
@@ -215,7 +218,7 @@ def main():
         t0, meters = time.time(), {}
         for batch in tqdm(loader, desc=f"epoch {epoch + 1}/{args.epochs}", leave=False):
             low = batch["low"].to(device, non_blocking=True)
-            terms = total_loss(model(low), low, cfg)
+            terms = total_loss(forward_for_loss(model, low), low, cfg)
             optimizer.zero_grad(set_to_none=True)
             terms["L_total"].backward()
             if args.grad_clip > 0:

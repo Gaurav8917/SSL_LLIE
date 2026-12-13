@@ -76,3 +76,18 @@ def build_start(image: torch.Tensor, cfg: Phase6Config) -> dict:
     err = (R_start * L_start - image).abs().amax(dim=1, keepdim=True)
     return {"L0": L0, "sigma": sigma, "sigma_r": sigma_r, "L_s": L_s, "F": F, "R0": R0,
             "R_start": R_start, "L_start": L_start, "start_exact_fraction": (err < 1e-5).float().mean(), **extra}
+
+
+def add_consist_noise(image: torch.Tensor, sigma: torch.Tensor, mode: str = "signal", generator=None) -> torch.Tensor:
+    """Synthetic noise for Loss 7, at the level of the image's own estimate sigma_hat (B,), in image units. Reference-free.
+    "signal": variance sigma^2 * I_c / mean(I)  (per image mean over all channels / pixels; Poisson-like: brighter pixels get more noise, mean variance ~ sigma^2)
+    "gauss" : variance sigma^2.
+    The result is clamped to [0, 1]. `generator` (CPU torch.Generator) makes it repeatable; the noise is made on the CPU and moved."""
+    if mode not in ("signal", "gauss"):
+        raise ValueError(f"unknown consist_noise {mode!r} (use 'signal' or 'gauss')")
+    z = torch.randn(image.shape, generator=generator).to(image.device, image.dtype)
+    s = sigma.view(-1, 1, 1, 1).to(image.dtype)
+    if mode == "signal":
+        mean = image.mean(dim=(1, 2, 3), keepdim=True).clamp_min(1e-4)
+        z = z * torch.sqrt((image / mean).clamp_min(0.0))
+    return (image + s * z).clamp(0.0, 1.0)

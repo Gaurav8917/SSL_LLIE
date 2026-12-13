@@ -108,3 +108,10 @@ With these given, every epoch the whole test set (e.g. eval15, `--test_size 0` =
 
 `--lr_schedule cosine` (default `none` = constant lr, as in every earlier run). The lr falls from `--lr` to `--lr_min` (default 0) over all epochs, stepped once per epoch; each epoch line then ends with the lr used in that epoch.
 Reason: a random-crop run (constant lr 3e-3) was healthy until epoch 28 of 30 and then collapsed (TEST PSNR(RGB) 4.7). The cause is not proven; the schedule is one remedy to test. Also: the epoch line now shows a display-only warning when L_total grows more than 2x from the previous epoch.
+
+
+## Measurement before the gradient-keeping term (Option A)
+
+`python -m phase6.diag_gradkeep --checkpoint <run>/last.pth --low_dir .../eval15/low --high_dir .../eval15/high` (native size). Nothing is trained or chosen.
+Option A (not built as a loss yet): term = mean( M * relu( g(Y_start) - g(Y) ) ), Y = BT.601 luma, g = absolute difference to the right and lower neighbour, M = 1 where g(Y_start) > tau, tau = r_smooth_c * sigma_hat * F / L0 (the same noise scale as tanh-TV / split).
+The script prints: share of pixels in M; mean luma gradient inside M for R_start, R, reference; share kept; the term for R and for the reference; mean gradient outside M. The reference only gives a rough scale.

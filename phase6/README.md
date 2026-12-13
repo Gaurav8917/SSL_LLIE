@@ -24,3 +24,9 @@ No result on LOL exists yet: everything above is checked on synthetic images onl
 
 First real run (P6_s42, 30 epochs planned): PSNR stayed at the start-state value 15.200; the network made no useful correction.
 Diagnostics (4 val images): free per-pixel corrections lower the loss by 45% (so the loss does not pin the start), the network stays at zero correction, lr 1e-2 diverges.
+
+## Target switch (step 5)
+`--target he` (default) is the histogram equalisation of L_s. `--target arctan` uses F = (2/pi) * atan(psi * L_s) with
+psi = 10 + (1 - mean(L0)) / mean(L0) per image (Eq. 7-8 of Singh & Bhandari 2025, checked on the PDF page).
+No-training comparison on the 50 validation images (resize 256, reference used for monitoring only): HE 15.200 dB / 0.5463,
+arctan 16.814 / 0.5909; start state exact on 99.99% of pixels with arctan (HE 98.45%). Not yet verified: behaviour after training.

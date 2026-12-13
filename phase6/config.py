@@ -13,6 +13,9 @@ class Phase6Config:
     bil_radius: int = 4          # [interim, from phase5 config] bilateral window radius
     bil_sigma_s: float = 2.0     # [interim, from phase5 config] bilateral spatial width
     he_bins: int = 256           # [base] histogram equalisation bins
+    target: str = "he"           # [switch; "arctan" chosen after the no-training comparison, default kept "he" until confirmed]
+                                 # F = HE(L_s)  or  F = (2/pi) * atan(psi * L_s), psi = psi_base + (1 - mean(L0)) / mean(L0)
+    psi_base: float = 10.0       # [saliency paper Eq.(8), read from the PDF] the constant in psi
     # --- network 7b (small U-Net with residual blocks, from scratch) ---
     base_ch: int = 12            # [agreed 7b]
     levels: int = 3              # [agreed 7b]

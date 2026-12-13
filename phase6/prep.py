@@ -50,7 +50,7 @@ def build_start(image: torch.Tensor, cfg: Phase6Config) -> dict:
        sigma   Immerkaer noise estimate of L0, (B,)          (step 3)
        sigma_r = max(sigma_k * sigma, sigma_r_min), (B,)     (step 3)  same intensity scale as L0
        L_s     bilateral(L0; sigma_r)                         (step 4)
-       F       HE of L_s (target of the anchor, also used in the start)  (step 5)
+       F       target of the anchor, also used in the start (step 5): HE of L_s, or the arctan curve of L_s (cfg.target)
        R0      I / max(L0, eps)                               (step 6)
        R_start R0 * F, in [0,1]                               (step 7)
        L_start clamp(L0 / max(F, eps), 0, 1)                  (step 7)
@@ -60,10 +60,19 @@ def build_start(image: torch.Tensor, cfg: Phase6Config) -> dict:
     sigma = immerkaer_sigma(L0)
     sigma_r = (cfg.sigma_k * sigma).clamp_min(cfg.sigma_r_min)
     L_s = bilateral_map(L0, cfg.bil_radius, cfg.bil_sigma_s, sigma_r)
-    F = histogram_equalize(L_s, cfg.he_bins)
+    extra = {}
+    if cfg.target == "he":
+        F = histogram_equalize(L_s, cfg.he_bins)
+    elif cfg.target == "arctan":
+        m = L0.mean(dim=(1, 2, 3), keepdim=True).clamp_min(cfg.eps_div)      # Imean = mean of the max-RGB map, per image
+        psi = cfg.psi_base + (1.0 - m) / m                                    # Eq.(8) of the saliency paper
+        F = (2.0 / math.pi) * torch.atan(psi * L_s)                           # Eq.(7)
+        extra["psi"] = psi.view(-1)
+    else:
+        raise ValueError(f"unknown target '{cfg.target}' (use 'he' or 'arctan')")
     R0 = image / L0.clamp_min(cfg.eps_div)
     R_start = (R0 * F).clamp(0.0, 1.0)
     L_start = (L0 / F.clamp_min(cfg.eps_div)).clamp(0.0, 1.0)
     err = (R_start * L_start - image).abs().amax(dim=1, keepdim=True)
     return {"L0": L0, "sigma": sigma, "sigma_r": sigma_r, "L_s": L_s, "F": F, "R0": R0,
-            "R_start": R_start, "L_start": L_start, "start_exact_fraction": (err < 1e-5).float().mean()}
+            "R_start": R_start, "L_start": L_start, "start_exact_fraction": (err < 1e-5).float().mean(), **extra}

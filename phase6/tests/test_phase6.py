@@ -368,6 +368,36 @@ def test_training_smoke_run():
         assert len(nums) == 4 and all(math.isfinite(v) for v in nums), r2.stdout
 
 
+def test_arctan_target_matches_hand_computation_and_keeps_exact_start():
+    assert Phase6Config().target == "he"                                  # default unchanged
+    x = dark_image(2)
+    cfg = Phase6Config(target="arctan")
+    st = build_start(x, cfg)
+    L0, Ls = st["L0"], st["L_s"]
+    for b in range(2):                                                    # hand computation per image, in float64
+        m = float(L0[b].double().mean())
+        psi = 10.0 + (1.0 - m) / m
+        want = (2.0 / math.pi) * torch.atan(psi * Ls[b].double())
+        assert abs(float(st["psi"][b]) - psi) < 1e-3 * psi
+        assert (st["F"][b].double() - want).abs().max() < 1e-5
+    ok = (L0 / st["F"].clamp_min(cfg.eps_div) <= 1.0) & (st["F"] > cfg.eps_div) & (L0 > cfg.eps_div)
+    rec = (st["R_start"] * st["L_start"] - x).abs().amax(1, keepdim=True)
+    assert ok.float().mean() > 0.9 and rec[ok].max() < 1e-5               # start state still exact where defined
+    assert st["F"].min() >= 0 and st["F"].max() <= 1
+    # the bright image gets a smaller psi than the dark one (psi falls as the mean rises)
+    y = torch.stack([x[0] * 0.3, x[0]])
+    psi_y = build_start(y, cfg)["psi"]
+    assert float(psi_y[0]) > float(psi_y[1])                              # image 0 is the darker one, so its psi is larger
+
+
+def test_unknown_target_is_rejected():
+    try:
+        build_start(dark_image(1), Phase6Config(target="nope"))
+    except ValueError:
+        return
+    raise AssertionError("unknown target was accepted")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

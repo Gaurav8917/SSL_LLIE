@@ -29,6 +29,26 @@ class ResBlock(nn.Module):
         return x + self.b(self.act(self.a(x)))
 
 
+class KANLiteBlock(nn.Module):
+    """KAN-style residual block: y = x + conv3x3(SiLU(x)) + conv1x1(RBF(tanh(x))).
+    RBF: `grid` Gaussian bumps per input channel on a fixed grid over [-1, 1] (width = grid spacing), so the 1x1 layer mixes
+    one learnable 1-D function per input channel into every output channel (the spline part of a KAN layer, FastKAN-style).
+    It is not a full KAN-conv (that puts a spline on every kernel element and would need ~5x the parameters)."""
+    def __init__(self, c: int, grid: int = 5):
+        super().__init__()
+        if grid < 2:
+            raise ValueError("kan_grid must be at least 2")
+        self.base = nn.Conv2d(c, c, 3, padding=1)
+        self.spline = nn.Conv2d(c * grid, c, 1)
+        self.register_buffer("centres", torch.linspace(-1.0, 1.0, grid).view(1, 1, grid, 1, 1))
+        self.width = 2.0 / (grid - 1)
+
+    def forward(self, x):
+        z = torch.tanh(x).unsqueeze(2)                                           # (B, C, 1, H, W)
+        phi = torch.exp(-(((z - self.centres) / self.width) ** 2))               # (B, C, G, H, W)
+        return x + self.base(Fn.silu(x)) + self.spline(phi.flatten(1, 2))
+
+
 class SmallUNet(nn.Module):
     def __init__(self, cfg: Phase6Config, cin: int = 4, cout: int = 4):
         super().__init__()
@@ -38,7 +58,12 @@ class SmallUNet(nn.Module):
         self.inc = nn.Conv2d(cin, ch[0], 3, padding=1)
         self.enc = nn.ModuleList([nn.Sequential(*[ResBlock(c, s) for _ in range(cfg.res_per_level)]) for c in ch])
         self.down = nn.ModuleList([nn.Conv2d(ch[i], ch[i + 1], 3, stride=2, padding=1) for i in range(self.n_down)])
-        self.bot = nn.Sequential(*[ResBlock(ch[-1], s) for _ in range(cfg.res_bottleneck)])
+        if cfg.bot_block == "res":
+            self.bot = nn.Sequential(*[ResBlock(ch[-1], s) for _ in range(cfg.res_bottleneck)])
+        elif cfg.bot_block == "kan":
+            self.bot = nn.Sequential(*[KANLiteBlock(ch[-1], cfg.kan_grid) for _ in range(cfg.res_bottleneck)])
+        else:
+            raise ValueError(f"unknown bot_block {cfg.bot_block!r} (use 'res' or 'kan')")
         self.up = nn.ModuleList([nn.ConvTranspose2d(ch[i + 1], ch[i], 2, stride=2) for i in range(self.n_down)])
         self.fuse = nn.ModuleList([nn.Conv2d(2 * ch[i], ch[i], 3, padding=1) for i in range(self.n_down)])
         self.out = nn.Conv2d(ch[0], cout, 3, padding=1)

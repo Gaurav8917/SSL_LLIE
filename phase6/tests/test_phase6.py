@@ -646,6 +646,38 @@ def test_r_smooth_split_lor_hand_value_force_and_balance():
     assert Phase6Config().r_smooth == "xexp"
 
 
+def test_kan_lite_bottleneck_shape_params_start_and_default():
+    from phase6.model import KANLiteBlock, SmallUNet
+    # block by hand: with zero weights the block is the identity; the RBF of a channel is a Gaussian bump on the grid over [-1, 1]
+    b = KANLiteBlock(4, grid=5)
+    for p_ in b.parameters():
+        torch.nn.init.zeros_(p_)
+    x = torch.randn(1, 4, 6, 6)
+    assert torch.equal(b(x), x)
+    with torch.no_grad():                                                       # only the 1x1 spline weight of (channel 0, bump 2 = centre 0) -> output 0
+        b.spline.weight[0, 2, 0, 0] = 1.0
+    x0 = torch.zeros(1, 4, 6, 6)                                                # tanh(0) = 0 = the centre of bump 2 -> phi = 1
+    assert abs(float(b(x0)[0, 0, 0, 0]) - 1.0) < 1e-6
+    xs = x0.clone(); xs[:, 0] = math.atanh(0.5)                                 # tanh = 0.5; width 0.5 -> exp(-1); the other bumps do not use this weight
+    assert abs(float(b(xs)[0, 0, 0, 0]) - (xs[0, 0, 0, 0].item() + math.exp(-1.0))) < 1e-6
+    # parameters: base 3x3 + spline 1x1 at 48 channels, grid 5
+    assert sum(p_.numel() for p_ in KANLiteBlock(48, 5).parameters()) == (48 * 48 * 9 + 48) + (48 * 5 * 48 + 48)
+    # network: default unchanged (128,872); the kan switch keeps the output shape and the exact start state (last conv zero-initialised)
+    assert sum(p_.numel() for p_ in SmallUNet(Phase6Config()).parameters()) == 128872
+    cfg = Phase6Config(target="arctan", bot_block="kan")
+    net = Phase6Net(cfg)
+    xin = dark_image(2)
+    st = net(xin)
+    assert torch.equal(st["R"], st["R_start"].clamp(0, 1)) and st["R"].shape == xin.shape
+    assert Phase6Config().bot_block == "res"
+    try:
+        SmallUNet(Phase6Config(bot_block="nope"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown bot_block accepted")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

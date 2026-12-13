@@ -22,6 +22,8 @@ class Phase6Config:
     res_per_level: int = 1       # [agreed 7b]
     res_bottleneck: int = 1      # [agreed 7b]
     slope: float = 0.1           # [interim] LeakyReLU slope
+    bot_block: str = "res"       # [switch, default = the agreed design] bottleneck block: "res" (ResBlock) | "kan" (KAN-lite: conv3x3(SiLU(x)) + conv1x1(RBF(tanh(x))))
+    kan_grid: int = 5            # [fixed in advance] number of Gaussian bumps per channel in the KAN-lite block, on a fixed grid over [-1, 1]
     # --- losses (8a for 1-3, 8b for 4) ---
     w1: float = 1.0              # [base] reconstruction
     w2: float = 0.15             # [base lambda_1] anchor

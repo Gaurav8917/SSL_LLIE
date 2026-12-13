@@ -115,3 +115,11 @@ Reason: a random-crop run (constant lr 3e-3) was healthy until epoch 28 of 30 an
 `python -m phase6.diag_gradkeep --checkpoint <run>/last.pth --low_dir .../eval15/low --high_dir .../eval15/high` (native size). Nothing is trained or chosen.
 Option A (not built as a loss yet): term = mean( M * relu( g(Y_start) - g(Y) ) ), Y = BT.601 luma, g = absolute difference to the right and lower neighbour, M = 1 where g(Y_start) > tau, tau = r_smooth_c * sigma_hat * F / L0 (the same noise scale as tanh-TV / split).
 The script prints: share of pixels in M; mean luma gradient inside M for R_start, R, reference; share kept; the term for R and for the reference; mean gradient outside M. The reference only gives a rough scale.
+
+
+## KAN-lite bottleneck (switch, off by default)
+
+`--bot_block kan` (default `res`): the bottleneck ResBlock becomes y = x + conv3x3(SiLU(x)) + conv1x1(RBF(tanh(x))), with `--kan_grid` 5 Gaussian bumps per channel on a fixed grid over [-1, 1].
+Parameters 119,656 (default 128,872). The last convolution stays zero-initialised, so training still starts at the start state.
+It is a KAN-style block, not a full KAN-conv (a spline on every kernel element would need about 5x the parameters of this layer).
+Test plan (fixed in advance): resize 256, cosine, 30 epochs, split loss, all 485 images, seeds 42 / 43 / 44 for both the baseline and the KAN-lite model; keep it only if the mean gain over the three seeds is clearly larger than the seed spread.

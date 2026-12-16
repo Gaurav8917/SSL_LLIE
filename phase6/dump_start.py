@@ -50,7 +50,10 @@ def main():
                 R0 = _blur(R0, a.chroma_blur)
                 R0 = R0 / R0.amax(dim=1, keepdim=True).clamp_min(1e-4)
             F = (2.0 / math.pi) * torch.atan(st["psi"].view(-1, 1, 1, 1) * st["L0"]) if a.pointwise else st["F"]
-            R = (R0 * F).squeeze(0).clamp(0, 1)
+            R = (R0 * F).clamp(0, 1)
+            if a.multiply_L:
+                R = R * (st["L0"] / F.clamp_min(cfg.eps_div)).clamp(0, 1)
+            R = R.squeeze(0)
             Image.fromarray((R.numpy() * 255.0).clip(0, 255).astype("uint8").transpose(1, 2, 0)).save(os.path.join(a.out_dir, f))
             n += 1
     print(f"wrote {n} start-state images to {a.out_dir}")

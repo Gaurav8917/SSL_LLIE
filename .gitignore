@@ -3,3 +3,7 @@ __pycache__/
 *.pth
 runs/
 results/
+
+# fixing_model_phase: the trained weights and the result panel are meant to be in the repo
+!fixing_model_phase/weights/*.pth
+!fixing_model_phase/results/

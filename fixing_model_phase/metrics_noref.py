@@ -74,6 +74,11 @@ def score_folder(enhanced_dir, input_dir, metrics=ALL_METRICS, device="cpu", csv
     models = {m: pyiqa.create_metric(m, device=device) for m in metrics if m != "loe"}
     inputs = {os.path.splitext(n)[0]: n for n in list_names(input_dir)} if input_dir else {}
     names, rows = list_names(enhanced_dir), []
+    if input_dir:                                        # every enhanced image must belong to the input folder (an old output folder gives a clear message)
+        stale = [n for n in names if os.path.splitext(n)[0] not in inputs]
+        if stale:
+            raise FileNotFoundError(f"{len(stale)} of {len(names)} enhanced images have no input with the same name in {input_dir}, e.g. {stale[:5]}. "
+                                    f"The enhanced folder probably holds results of another dataset: use a fresh output folder.")
     for n in names:
         stem = os.path.splitext(n)[0]
         x = load_image(os.path.join(enhanced_dir, n)).unsqueeze(0).to(device)

@@ -13,6 +13,8 @@ It does not import anything from `basepaper/`, `phase5/` or `phase6/`. Its numbe
 | `data.py` | reads only the low-light training images |
 | `monitor.py` | display-only eval15 numbers and the 493.png comparison panel |
 | `train.py` | training loop |
+| `inference.py` | enhance any folder (any dataset); prints PSNR / SSIM if references are given |
+| `export_weights.py` | pack a finished run into a small weights-only folder under `weights/` |
 
 Run (from the repo root): `python -m fixing_model_phase.train --lol_dir <LOL root> --out_dir <output folder>` (120 epochs by default, no seed).
 
@@ -21,3 +23,5 @@ Outputs in `--out_dir`: `last.pth` (final epoch, nothing selected), `best_eval15
 Score a checkpoint (`best_eval15.pth` or `last.pth`) in the authors' protocol: `python -m phase6.eval_official --checkpoint <out_dir>/best_eval15.pth --low_dir <LOL>/eval15/low --high_dir <LOL>/eval15/high --save_dir <folder>`.
 
 Disclosure: eval15 is shown during training (numbers and panel). `best_eval15.pth` is selected on eval15 PSNR; `last.pth` is not selected on anything.
+
+Other datasets: `python -m fixing_model_phase.inference --checkpoint fixing_model_phase/weights/<run>/best_eval15.pth --low_dir <images> --save_dir <out> [--high_dir <references>]` (native size, 8-bit PNG output like the authors' test.py).

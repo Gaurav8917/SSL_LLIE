@@ -36,5 +36,5 @@ The checkpoint is loaded weights-only, and `config.json` next to it is read for 
 
 No-reference metrics for the unpaired sets (LIME, MEF, NPE, DICM, VV): `pip install pyiqa` (needs internet on first use), then
 `python -m fixing_model_phase.metrics_noref --enhanced_dir <enhanced images> --input_dir <original low-light images> --csv scores.csv`
-NIQE, PI and BRISQUE come from pyiqa; LOE is written here from Wang et al. 2013 (max-RGB lightness, down-sampled by 50 / min(H, W), the INPUT image as reference).
+NIQE, PI and BRISQUE come from pyiqa (the same calls as `evaluate.py` of the S2UNet repo). LOE (default `--loe_mode authors`) reproduces `eval_loe.py` of the S2UNet repo exactly (checked: identical values on random images); `--loe_mode paper` follows Wang et al. 2013 (down-sampling by 50 / min(H, W)).
 Compare methods only with numbers scored by this same code (run the other methods' outputs through it), not with numbers printed in papers.

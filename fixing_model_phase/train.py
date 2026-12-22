@@ -3,7 +3,7 @@
   python -m fixing_model_phase.train --lol_dir <LOL root> --out_dir <output folder>
 
 The LOL root holds our485/{low,high} and eval15/{low,high}. Only our485/low is used for training.
-eval15 is used for DISPLAY only (per-epoch numbers and the 493.png panel); no checkpoint, constant or setting is chosen from it.
+eval15 is used for DISPLAY (per-epoch numbers and the 493.png panel). The only thing chosen from it is best_eval15.pth (below); no constant or setting is.
 Checkpoints: last.pth (final epoch, nothing selected) and best_eval15.pth (the epoch with the highest eval15 PSNR).
 best_eval15.pth is SELECTED USING THE REFERENCE IMAGES of eval15, so its eval15 score is optimistic and must be disclosed as such.
 No seed is set, so two runs differ slightly."""
@@ -96,7 +96,6 @@ def main():
 
     prev_total = float("inf")
     best_psnr, best_epoch = -1.0, 0                                  # best epoch by eval15 PSNR (uses the reference)
-    best_psnr, best_epoch = -1.0, 0                                 # best eval15 PSNR so far (selection uses the reference)
     for epoch in range(1, args.epochs + 1):
         t0, meters = time.time(), {}
         for batch in tqdm(loader, desc=f"epoch {epoch}/{args.epochs}", leave=False):
@@ -122,11 +121,6 @@ def main():
         if epoch > 1 and total > 2.0 * prev_total:                 # warning only; nothing is changed by it
             line += f"   <-- WARNING: L_total jumped x{total / prev_total:.1f}"
         prev_total = total
-        if p > best_psnr:                                           # selection on eval15: report it as such
-            best_psnr, best_epoch = p, epoch
-            torch.save({"model": model.state_dict(), "epoch": epoch, "eval15_psnr": p, "eval15_ssim": s,
-                        "selected_on": "eval15 PSNR (uses the reference)"}, os.path.join(args.out_dir, "best.pth"))
-            line += "   <- best so far (eval15 PSNR)"
         scheduler.step()
         print(line)
         with open(log_path, "a") as fh:

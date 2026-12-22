@@ -14,6 +14,7 @@ It does not import anything from `basepaper/`, `phase5/` or `phase6/`. Its numbe
 | `monitor.py` | display-only eval15 numbers and the 493.png comparison panel |
 | `train.py` | training loop |
 | `metrics_noref.py` | no-reference metrics of S2UNet Table V: NIQE, PI, BRISQUE, LOE (lower is better) |
+| `s2unet_png.py` | runs the authors' released S2UNet weights (from a clone of their repo) and saves lossless PNG, for a fair comparison |
 | `inference.py` | enhance any folder of images with a checkpoint (optional scoring) |
 | `weights/` | trained checkpoint, `config.json` and log |
 | `metrics_noref.py` | no-reference metrics of S2UNet Table V: NIQE, PI, BRISQUE, LOE (lower is better) |

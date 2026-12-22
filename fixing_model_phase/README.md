@@ -13,8 +13,10 @@ It does not import anything from `basepaper/`, `phase5/` or `phase6/`. Its numbe
 | `data.py` | reads only the low-light training images |
 | `monitor.py` | display-only eval15 numbers and the 493.png comparison panel |
 | `train.py` | training loop |
+| `metrics_noref.py` | no-reference metrics of S2UNet Table V: NIQE, PI, BRISQUE, LOE (lower is better) |
 | `inference.py` | enhance any folder of images with a checkpoint (optional scoring) |
 | `weights/` | trained checkpoint, `config.json` and log |
+| `metrics_noref.py` | no-reference metrics of S2UNet Table V: NIQE, PI, BRISQUE, LOE (lower is better) |
 | `inference.py` | enhance any folder (any dataset); prints PSNR / SSIM if references are given |
 | `export_weights.py` | pack a finished run into a small weights-only folder under `weights/` |
 
@@ -31,3 +33,8 @@ Other datasets: `python -m fixing_model_phase.inference --checkpoint fixing_mode
 Inference on any dataset (native resolution, 8-bit output, optional scoring):
 `python -m fixing_model_phase.inference --checkpoint fixing_model_phase/weights/best_eval15.pth --input_dir <low images> --output_dir <out> [--high_dir <references>]`
 The checkpoint is loaded weights-only, and `config.json` next to it is read for the settings.
+
+No-reference metrics for the unpaired sets (LIME, MEF, NPE, DICM, VV): `pip install pyiqa` (needs internet on first use), then
+`python -m fixing_model_phase.metrics_noref --enhanced_dir <enhanced images> --input_dir <original low-light images> --csv scores.csv`
+NIQE, PI and BRISQUE come from pyiqa; LOE is written here from Wang et al. 2013 (max-RGB lightness, down-sampled by 50 / min(H, W), the INPUT image as reference).
+Compare methods only with numbers scored by this same code (run the other methods' outputs through it), not with numbers printed in papers.

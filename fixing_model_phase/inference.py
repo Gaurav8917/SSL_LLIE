@@ -42,16 +42,27 @@ def main():
     os.makedirs(a.output_dir, exist_ok=True)
     from PIL import Image
     ps, ss = [], []
-    for n in list_names(a.input_dir):
+    names = list_names(a.input_dir)
+    refs = dict(zip(names, names))                                   # reference file name of each input (same name by default)
+    if a.high_dir:
+        high_names = list_names(a.high_dir)
+        if len(high_names) != len(names):
+            raise RuntimeError(f"{len(names)} input images but {len(high_names)} reference images")
+        if any(n not in set(high_names) for n in names):             # names differ (e.g. low00690.png / normal00690.png): pair by sorted order
+            refs = dict(zip(names, high_names))
+            print("File names differ, so images are paired by sorted order (as the authors' evaluate.py does). First pairs:")
+            for n in names[:3]:
+                print(f"  {n}  <->  {refs[n]}")
+    for n in names:
         x = load_image(os.path.join(a.input_dir, n)).unsqueeze(0).to(device)
         u8 = to_uint8(model.enhance(x))
         Image.fromarray(u8).save(os.path.join(a.output_dir, os.path.splitext(n)[0] + ".png"))
         if a.high_dir:
-            g = load_image(os.path.join(a.high_dir, n)).unsqueeze(0).to(device)
+            g = load_image(os.path.join(a.high_dir, refs[n])).unsqueeze(0).to(device)
             p_, s_ = score(u8, g, device)
             ps.append(p_)
             ss.append(s_)
-    print(f"{len(list_names(a.input_dir))} images enhanced -> {a.output_dir}")
+    print(f"{len(names)} images enhanced -> {a.output_dir}")
     if ps:
         print(f"AUTHORS' PROTOCOL (native, RGB, torchmetrics data_range 1.0, 8-bit files), {len(ps)} images:  PSNR {np.mean(ps):.4f}  SSIM {np.mean(ss):.4f}")
 

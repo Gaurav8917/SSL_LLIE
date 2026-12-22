@@ -4,7 +4,9 @@
 
 The LOL root holds our485/{low,high} and eval15/{low,high}. Only our485/low is used for training.
 eval15 is used for DISPLAY only (per-epoch numbers and the 493.png panel); no checkpoint, constant or setting is chosen from it.
-The final model is last.pth. No seed is set, so two runs differ slightly."""
+Checkpoints: last.pth (final epoch, nothing selected) and best_eval15.pth (the epoch with the highest eval15 PSNR).
+best_eval15.pth is SELECTED USING THE REFERENCE IMAGES of eval15, so its eval15 score is optimistic and must be disclosed as such.
+No seed is set, so two runs differ slightly."""
 import argparse
 import json
 import os
@@ -93,6 +95,7 @@ def main():
     open(log_path, "w").close()
 
     prev_total = float("inf")
+    best_psnr, best_epoch = -1.0, 0                                 # best eval15 PSNR so far (selection uses the reference)
     for epoch in range(1, args.epochs + 1):
         t0, meters = time.time(), {}
         for batch in tqdm(loader, desc=f"epoch {epoch}/{args.epochs}", leave=False):
@@ -109,6 +112,11 @@ def main():
         line += f"  ({time.time() - t0:.1f}s)  lr={optimizer.param_groups[0]['lr']:.2e}"
         p, s = monitor.mean_scores(model)
         line += f"  |  eval15 (authors' protocol, hold, display only) PSNR {p:.4f} SSIM {s:.4f}"
+        if p > best_psnr:                                           # keep the epoch with the highest eval15 PSNR
+            best_psnr, best_epoch = p, epoch
+            torch.save({"model": model.state_dict(), "epoch": epoch, "eval15_psnr": p, "eval15_ssim": s,
+                        "selected_on": "eval15 PSNR (uses the reference)"}, os.path.join(args.out_dir, "best_eval15.pth"))
+            line += "   <- best eval15 PSNR so far"
         total = meters["L_total"].avg
         if epoch > 1 and total > 2.0 * prev_total:                 # warning only; nothing is changed by it
             line += f"   <-- WARNING: L_total jumped x{total / prev_total:.1f}"
@@ -124,7 +132,7 @@ def main():
         if epoch % args.panel_every == 0:
             pp, ps = panel.add_epoch(model, epoch)
             print(f"[panel] {args.panel_image} after epoch {epoch}: PSNR {pp:.3f} SSIM {ps:.4f} (this image only, display only)")
-    print(f"Training finished. Final model: {os.path.join(args.out_dir, 'last.pth')}")
+    print(f"Training finished. last.pth = final epoch. best_eval15.pth = epoch {best_epoch} (eval15 PSNR {best_psnr:.4f}; selected with the reference, optimistic).")
 
 
 if __name__ == "__main__":

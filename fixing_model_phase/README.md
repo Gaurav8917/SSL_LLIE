@@ -16,7 +16,7 @@ It does not import anything from `basepaper/`, `phase5/` or `phase6/`. Its numbe
 
 Run (from the repo root): `python -m fixing_model_phase.train --lol_dir <LOL root> --out_dir <output folder>` (120 epochs by default, no seed).
 
-Outputs in `--out_dir`: `last.pth` (the final model, nothing is selected), `epoch_010.pth` ... every 10 epochs, `train_log.txt`, `config.json`, and `panels/` (`panel_progress.png` = input, R_start, reference and the output of every 10th epoch for 493.png; `493_epoch_XXX.png` = the 8-bit output itself).
+Outputs in `--out_dir`: `last.pth` (final epoch, nothing selected), `best_eval15.pth` (epoch with the highest eval15 PSNR; selected using the reference, so optimistic), `epoch_010.pth` ... every 10 epochs, `train_log.txt`, `config.json`, and `panels/` (`panel_progress.png` = input, R_start, reference and the output of every 10th epoch for 493.png; `493_epoch_XXX.png` = the 8-bit output itself).
 
 Score the final model in the authors' protocol: `python -m phase6.eval_official --checkpoint <out_dir>/last.pth --low_dir <LOL>/eval15/low --high_dir <LOL>/eval15/high --save_dir <folder>`.
 

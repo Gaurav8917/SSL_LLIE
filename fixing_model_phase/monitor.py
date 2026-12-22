@@ -112,9 +112,11 @@ class ProgressPanel:
             d.text((x + 4, y + 3), cap, fill=(0, 0, 0), font=font)
         path = os.path.join(self.out_dir, "panels", "panel_progress.png")
         canvas.save(path)
-        try:
-            from IPython.display import display
-            display(canvas)
+        try:                               # show the panel only when running inside a notebook (via %run); a "!python" subprocess cannot draw images
+            from IPython import get_ipython
+            if get_ipython() is not None:
+                from IPython.display import display
+                display(canvas)
         except ImportError:
             pass
         return path

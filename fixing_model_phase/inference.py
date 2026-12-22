@@ -35,6 +35,9 @@ def main():
     p.add_argument("--input_dir", required=True)
     p.add_argument("--output_dir", required=True)
     p.add_argument("--high_dir", default=None, help="optional references (same file names): prints PSNR / SSIM, scoring only")
+    p.add_argument("--keep_format", action="store_true",
+                   help="save each output under the input's own file name (same extension, PIL default settings), exactly like the authors' S2UNet test.py: "
+                        "a .jpg input gives a JPEG output (quality 75), .bmp gives BMP, .png gives PNG. Default: always lossless PNG")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = p.parse_args()
     device = torch.device(a.device)
@@ -56,7 +59,7 @@ def main():
     for n in names:
         x = load_image(os.path.join(a.input_dir, n)).unsqueeze(0).to(device)
         u8 = to_uint8(model.enhance(x))
-        Image.fromarray(u8).save(os.path.join(a.output_dir, os.path.splitext(n)[0] + ".png"))
+        Image.fromarray(u8).save(os.path.join(a.output_dir, n if a.keep_format else os.path.splitext(n)[0] + ".png"))
         if a.high_dir:
             g = load_image(os.path.join(a.high_dir, refs[n])).unsqueeze(0).to(device)
             p_, s_ = score(u8, g, device)

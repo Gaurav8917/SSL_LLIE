@@ -95,6 +95,7 @@ def main():
     open(log_path, "w").close()
 
     prev_total = float("inf")
+    best_psnr, best_epoch = -1.0, 0                                  # best epoch by eval15 PSNR (uses the reference)
     best_psnr, best_epoch = -1.0, 0                                 # best eval15 PSNR so far (selection uses the reference)
     for epoch in range(1, args.epochs + 1):
         t0, meters = time.time(), {}
@@ -121,12 +122,17 @@ def main():
         if epoch > 1 and total > 2.0 * prev_total:                 # warning only; nothing is changed by it
             line += f"   <-- WARNING: L_total jumped x{total / prev_total:.1f}"
         prev_total = total
+        if p > best_psnr:                                           # selection on eval15: report it as such
+            best_psnr, best_epoch = p, epoch
+            torch.save({"model": model.state_dict(), "epoch": epoch, "eval15_psnr": p, "eval15_ssim": s,
+                        "selected_on": "eval15 PSNR (uses the reference)"}, os.path.join(args.out_dir, "best.pth"))
+            line += "   <- best so far (eval15 PSNR)"
         scheduler.step()
         print(line)
         with open(log_path, "a") as fh:
             fh.write(line + "\n")
         torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "epoch": epoch},
-                   os.path.join(args.out_dir, "last.pth"))        # the final model is the LAST epoch (nothing is selected)
+                   os.path.join(args.out_dir, "last.pth"))        # last.pth = the final epoch, nothing selected
         if epoch % args.save_every == 0:
             torch.save({"model": model.state_dict(), "epoch": epoch}, os.path.join(args.out_dir, f"epoch_{epoch:03d}.pth"))
         if epoch % args.panel_every == 0:

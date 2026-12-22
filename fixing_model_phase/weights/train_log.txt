@@ -1,0 +1,120 @@
+epoch   1/120  L_total=0.0155 L1=0.0002 L2=0.0051 L3=0.0197 L4=0.1304 L5=0.0010  (24.9s)  lr=3.00e-03  |  eval15 (authors' protocol, hold, display only) PSNR 18.4390 SSIM 0.4592   <- best eval15 PSNR so far
+epoch   2/120  L_total=0.0146 L1=0.0000 L2=0.0018 L3=0.0194 L4=0.1292 L5=0.0012  (5.5s)  lr=3.00e-03  |  eval15 (authors' protocol, hold, display only) PSNR 18.4815 SSIM 0.4641   <- best eval15 PSNR so far
+epoch   3/120  L_total=0.0144 L1=0.0000 L2=0.0021 L3=0.0190 L4=0.1260 L5=0.0024  (5.5s)  lr=3.00e-03  |  eval15 (authors' protocol, hold, display only) PSNR 18.5684 SSIM 0.4775   <- best eval15 PSNR so far
+epoch   4/120  L_total=0.0137 L1=0.0000 L2=0.0043 L3=0.0188 L4=0.1138 L5=0.0079  (5.5s)  lr=3.00e-03  |  eval15 (authors' protocol, hold, display only) PSNR 18.9081 SSIM 0.5297   <- best eval15 PSNR so far
+epoch   5/120  L_total=0.0122 L1=0.0000 L2=0.0083 L3=0.0185 L4=0.0893 L5=0.0183  (5.6s)  lr=2.99e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.1410 SSIM 0.5896   <- best eval15 PSNR so far
+epoch   6/120  L_total=0.0115 L1=0.0001 L2=0.0094 L3=0.0183 L4=0.0772 L5=0.0266  (5.6s)  lr=2.99e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.2320 SSIM 0.6106   <- best eval15 PSNR so far
+epoch   7/120  L_total=0.0109 L1=0.0001 L2=0.0100 L3=0.0180 L4=0.0689 L5=0.0311  (5.7s)  lr=2.98e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.5021 SSIM 0.6554   <- best eval15 PSNR so far
+epoch   8/120  L_total=0.0104 L1=0.0001 L2=0.0110 L3=0.0178 L4=0.0598 L5=0.0381  (5.8s)  lr=2.97e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6820 SSIM 0.6869   <- best eval15 PSNR so far
+epoch   9/120  L_total=0.0100 L1=0.0001 L2=0.0112 L3=0.0177 L4=0.0542 L5=0.0424  (5.8s)  lr=2.97e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7345 SSIM 0.7097   <- best eval15 PSNR so far
+epoch  10/120  L_total=0.0096 L1=0.0001 L2=0.0109 L3=0.0170 L4=0.0516 L5=0.0392  (5.9s)  lr=2.96e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7874 SSIM 0.7237   <- best eval15 PSNR so far
+epoch  11/120  L_total=0.0089 L1=0.0001 L2=0.0106 L3=0.0163 L4=0.0484 L5=0.0295  (6.0s)  lr=2.95e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7235 SSIM 0.7366
+epoch  12/120  L_total=0.0082 L1=0.0001 L2=0.0100 L3=0.0156 L4=0.0454 L5=0.0216  (6.1s)  lr=2.94e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8223 SSIM 0.7487   <- best eval15 PSNR so far
+epoch  13/120  L_total=0.1382 L1=0.0899 L2=0.1075 L3=0.0957 L4=0.2234 L5=0.0394  (6.2s)  lr=2.93e-03  |  eval15 (authors' protocol, hold, display only) PSNR 6.7561 SSIM 0.0401   <-- WARNING: L_total jumped x16.8
+epoch  14/120  L_total=0.3857 L1=0.1729 L2=0.3628 L3=0.6047 L4=0.9971 L5=0.0780  (6.3s)  lr=2.91e-03  |  eval15 (authors' protocol, hold, display only) PSNR 12.0497 SSIM 0.2113   <-- WARNING: L_total jumped x2.8
+epoch  15/120  L_total=0.1988 L1=0.0715 L2=0.1623 L3=0.3219 L4=0.7269 L5=0.0356  (6.4s)  lr=2.90e-03  |  eval15 (authors' protocol, hold, display only) PSNR 17.8495 SSIM 0.4555
+epoch  16/120  L_total=0.0162 L1=0.0003 L2=0.0133 L3=0.0234 L4=0.1188 L5=0.0052  (6.3s)  lr=2.89e-03  |  eval15 (authors' protocol, hold, display only) PSNR 18.8890 SSIM 0.5123
+epoch  17/120  L_total=0.0134 L1=0.0000 L2=0.0079 L3=0.0193 L4=0.1045 L5=0.0098  (6.2s)  lr=2.87e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.0371 SSIM 0.5420
+epoch  18/120  L_total=0.0124 L1=0.0000 L2=0.0093 L3=0.0184 L4=0.0920 L5=0.0123  (6.1s)  lr=2.85e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.1303 SSIM 0.5650
+epoch  19/120  L_total=0.0118 L1=0.0000 L2=0.0099 L3=0.0177 L4=0.0847 L5=0.0151  (6.0s)  lr=2.84e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.2220 SSIM 0.5859
+epoch  20/120  L_total=0.0114 L1=0.0000 L2=0.0103 L3=0.0171 L4=0.0787 L5=0.0191  (6.0s)  lr=2.82e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.3112 SSIM 0.6073
+epoch  21/120  L_total=0.0110 L1=0.0000 L2=0.0108 L3=0.0166 L4=0.0731 L5=0.0229  (6.0s)  lr=2.80e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.3841 SSIM 0.6275
+epoch  22/120  L_total=0.0107 L1=0.0001 L2=0.0113 L3=0.0160 L4=0.0681 L5=0.0261  (6.0s)  lr=2.78e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.4674 SSIM 0.6476
+epoch  23/120  L_total=0.0104 L1=0.0001 L2=0.0117 L3=0.0155 L4=0.0637 L5=0.0295  (6.0s)  lr=2.76e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.5171 SSIM 0.6634
+epoch  24/120  L_total=0.0101 L1=0.0001 L2=0.0120 L3=0.0149 L4=0.0604 L5=0.0309  (6.0s)  lr=2.74e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.5694 SSIM 0.6775
+epoch  25/120  L_total=0.0099 L1=0.0001 L2=0.0122 L3=0.0144 L4=0.0579 L5=0.0324  (6.0s)  lr=2.71e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6128 SSIM 0.6882
+epoch  26/120  L_total=0.0097 L1=0.0001 L2=0.0124 L3=0.0138 L4=0.0559 L5=0.0337  (6.1s)  lr=2.69e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6464 SSIM 0.6972
+epoch  27/120  L_total=0.0096 L1=0.0001 L2=0.0125 L3=0.0132 L4=0.0544 L5=0.0342  (6.1s)  lr=2.67e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6644 SSIM 0.7034
+epoch  28/120  L_total=0.0094 L1=0.0001 L2=0.0124 L3=0.0126 L4=0.0533 L5=0.0348  (6.1s)  lr=2.64e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6668 SSIM 0.7042
+epoch  29/120  L_total=0.0093 L1=0.0001 L2=0.0124 L3=0.0119 L4=0.0525 L5=0.0340  (6.1s)  lr=2.61e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6851 SSIM 0.7088
+epoch  30/120  L_total=0.0091 L1=0.0001 L2=0.0123 L3=0.0113 L4=0.0519 L5=0.0337  (6.1s)  lr=2.59e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6944 SSIM 0.7169
+epoch  31/120  L_total=0.0090 L1=0.0002 L2=0.0123 L3=0.0106 L4=0.0515 L5=0.0328  (6.1s)  lr=2.56e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.6901 SSIM 0.7198
+epoch  32/120  L_total=0.0089 L1=0.0002 L2=0.0122 L3=0.0100 L4=0.0509 L5=0.0321  (6.1s)  lr=2.53e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7053 SSIM 0.7228
+epoch  33/120  L_total=0.0088 L1=0.0002 L2=0.0122 L3=0.0095 L4=0.0506 L5=0.0313  (6.1s)  lr=2.50e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7023 SSIM 0.7241
+epoch  34/120  L_total=0.0087 L1=0.0002 L2=0.0121 L3=0.0090 L4=0.0502 L5=0.0304  (6.1s)  lr=2.47e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7205 SSIM 0.7250
+epoch  35/120  L_total=0.0085 L1=0.0002 L2=0.0121 L3=0.0086 L4=0.0496 L5=0.0299  (6.0s)  lr=2.44e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7512 SSIM 0.7277
+epoch  36/120  L_total=0.0085 L1=0.0002 L2=0.0119 L3=0.0083 L4=0.0494 L5=0.0290  (6.0s)  lr=2.41e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7236 SSIM 0.7283
+epoch  37/120  L_total=0.0084 L1=0.0002 L2=0.0120 L3=0.0080 L4=0.0490 L5=0.0284  (6.1s)  lr=2.38e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7757 SSIM 0.7346
+epoch  38/120  L_total=0.0083 L1=0.0002 L2=0.0118 L3=0.0078 L4=0.0484 L5=0.0283  (6.0s)  lr=2.35e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7550 SSIM 0.7347
+epoch  39/120  L_total=0.0082 L1=0.0002 L2=0.0118 L3=0.0076 L4=0.0481 L5=0.0272  (6.0s)  lr=2.32e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7821 SSIM 0.7368
+epoch  40/120  L_total=0.0081 L1=0.0003 L2=0.0116 L3=0.0074 L4=0.0476 L5=0.0264  (6.0s)  lr=2.28e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8109 SSIM 0.7388
+epoch  41/120  L_total=0.0081 L1=0.0003 L2=0.0117 L3=0.0073 L4=0.0473 L5=0.0262  (6.0s)  lr=2.25e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.7990 SSIM 0.7332
+epoch  42/120  L_total=0.0080 L1=0.0003 L2=0.0117 L3=0.0071 L4=0.0471 L5=0.0256  (6.0s)  lr=2.22e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8065 SSIM 0.7378
+epoch  43/120  L_total=0.0079 L1=0.0003 L2=0.0115 L3=0.0070 L4=0.0467 L5=0.0251  (6.1s)  lr=2.18e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8409 SSIM 0.7389   <- best eval15 PSNR so far
+epoch  44/120  L_total=0.0079 L1=0.0003 L2=0.0115 L3=0.0068 L4=0.0463 L5=0.0248  (6.1s)  lr=2.15e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8363 SSIM 0.7397
+epoch  45/120  L_total=0.0078 L1=0.0003 L2=0.0115 L3=0.0067 L4=0.0459 L5=0.0245  (6.0s)  lr=2.11e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8622 SSIM 0.7345   <- best eval15 PSNR so far
+epoch  46/120  L_total=0.0078 L1=0.0003 L2=0.0117 L3=0.0066 L4=0.0459 L5=0.0238  (6.0s)  lr=2.07e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8327 SSIM 0.7366
+epoch  47/120  L_total=0.0078 L1=0.0003 L2=0.0116 L3=0.0065 L4=0.0455 L5=0.0238  (6.0s)  lr=2.04e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8312 SSIM 0.7411
+epoch  48/120  L_total=0.0077 L1=0.0003 L2=0.0115 L3=0.0064 L4=0.0454 L5=0.0231  (6.1s)  lr=2.00e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8492 SSIM 0.7423
+epoch  49/120  L_total=0.0077 L1=0.0003 L2=0.0118 L3=0.0064 L4=0.0453 L5=0.0228  (6.1s)  lr=1.96e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8563 SSIM 0.7398
+epoch  50/120  L_total=0.0077 L1=0.0003 L2=0.0115 L3=0.0063 L4=0.0449 L5=0.0227  (6.1s)  lr=1.93e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8633 SSIM 0.7395   <- best eval15 PSNR so far
+epoch  51/120  L_total=0.0076 L1=0.0003 L2=0.0114 L3=0.0062 L4=0.0448 L5=0.0225  (6.1s)  lr=1.89e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8783 SSIM 0.7411   <- best eval15 PSNR so far
+epoch  52/120  L_total=0.0076 L1=0.0003 L2=0.0116 L3=0.0062 L4=0.0447 L5=0.0219  (6.1s)  lr=1.85e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8895 SSIM 0.7408   <- best eval15 PSNR so far
+epoch  53/120  L_total=0.0077 L1=0.0003 L2=0.0120 L3=0.0062 L4=0.0445 L5=0.0221  (6.1s)  lr=1.81e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8370 SSIM 0.7393
+epoch  54/120  L_total=0.0076 L1=0.0003 L2=0.0115 L3=0.0061 L4=0.0445 L5=0.0214  (6.1s)  lr=1.77e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9147 SSIM 0.7454   <- best eval15 PSNR so far
+epoch  55/120  L_total=0.0075 L1=0.0003 L2=0.0115 L3=0.0060 L4=0.0442 L5=0.0212  (6.1s)  lr=1.73e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9083 SSIM 0.7436
+epoch  56/120  L_total=0.0075 L1=0.0003 L2=0.0116 L3=0.0060 L4=0.0438 L5=0.0217  (6.0s)  lr=1.70e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9497 SSIM 0.7410   <- best eval15 PSNR so far
+epoch  57/120  L_total=0.0075 L1=0.0003 L2=0.0115 L3=0.0059 L4=0.0437 L5=0.0211  (6.0s)  lr=1.66e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9440 SSIM 0.7390
+epoch  58/120  L_total=0.0074 L1=0.0003 L2=0.0114 L3=0.0059 L4=0.0437 L5=0.0205  (6.0s)  lr=1.62e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9224 SSIM 0.7461
+epoch  59/120  L_total=0.0075 L1=0.0003 L2=0.0116 L3=0.0059 L4=0.0436 L5=0.0207  (6.0s)  lr=1.58e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9166 SSIM 0.7441
+epoch  60/120  L_total=0.0075 L1=0.0003 L2=0.0118 L3=0.0058 L4=0.0435 L5=0.0211  (6.1s)  lr=1.54e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9229 SSIM 0.7394
+epoch  61/120  L_total=0.0074 L1=0.0003 L2=0.0115 L3=0.0058 L4=0.0434 L5=0.0202  (6.0s)  lr=1.50e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9429 SSIM 0.7464
+epoch  62/120  L_total=0.0075 L1=0.0003 L2=0.0118 L3=0.0058 L4=0.0435 L5=0.0198  (6.0s)  lr=1.46e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9366 SSIM 0.7474
+epoch  63/120  L_total=0.0074 L1=0.0003 L2=0.0114 L3=0.0057 L4=0.0431 L5=0.0203  (6.1s)  lr=1.42e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9222 SSIM 0.7435
+epoch  64/120  L_total=0.0073 L1=0.0003 L2=0.0115 L3=0.0057 L4=0.0430 L5=0.0194  (6.1s)  lr=1.38e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.8959 SSIM 0.7468
+epoch  65/120  L_total=0.0074 L1=0.0003 L2=0.0115 L3=0.0056 L4=0.0428 L5=0.0201  (6.0s)  lr=1.34e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9222 SSIM 0.7448
+epoch  66/120  L_total=0.0073 L1=0.0003 L2=0.0114 L3=0.0057 L4=0.0428 L5=0.0195  (6.0s)  lr=1.30e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9323 SSIM 0.7417
+epoch  67/120  L_total=0.0073 L1=0.0003 L2=0.0114 L3=0.0056 L4=0.0427 L5=0.0193  (6.0s)  lr=1.27e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9234 SSIM 0.7434
+epoch  68/120  L_total=0.0073 L1=0.0003 L2=0.0114 L3=0.0057 L4=0.0427 L5=0.0194  (6.0s)  lr=1.23e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9585 SSIM 0.7444   <- best eval15 PSNR so far
+epoch  69/120  L_total=0.0073 L1=0.0003 L2=0.0114 L3=0.0056 L4=0.0426 L5=0.0190  (6.0s)  lr=1.19e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9488 SSIM 0.7461
+epoch  70/120  L_total=0.0073 L1=0.0003 L2=0.0114 L3=0.0056 L4=0.0424 L5=0.0191  (6.1s)  lr=1.15e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9840 SSIM 0.7443   <- best eval15 PSNR so far
+epoch  71/120  L_total=0.0073 L1=0.0003 L2=0.0115 L3=0.0055 L4=0.0426 L5=0.0188  (6.0s)  lr=1.11e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9601 SSIM 0.7480
+epoch  72/120  L_total=0.0073 L1=0.0003 L2=0.0115 L3=0.0056 L4=0.0424 L5=0.0192  (6.1s)  lr=1.07e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9686 SSIM 0.7480
+epoch  73/120  L_total=0.0073 L1=0.0003 L2=0.0115 L3=0.0055 L4=0.0423 L5=0.0188  (6.1s)  lr=1.04e-03  |  eval15 (authors' protocol, hold, display only) PSNR 19.9747 SSIM 0.7456
+epoch  74/120  L_total=0.0072 L1=0.0003 L2=0.0114 L3=0.0055 L4=0.0422 L5=0.0187  (6.1s)  lr=9.99e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9880 SSIM 0.7449   <- best eval15 PSNR so far
+epoch  75/120  L_total=0.0072 L1=0.0004 L2=0.0114 L3=0.0055 L4=0.0422 L5=0.0187  (6.1s)  lr=9.62e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9705 SSIM 0.7462
+epoch  76/120  L_total=0.0072 L1=0.0004 L2=0.0115 L3=0.0055 L4=0.0422 L5=0.0184  (6.1s)  lr=9.26e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9727 SSIM 0.7467
+epoch  77/120  L_total=0.0072 L1=0.0003 L2=0.0114 L3=0.0055 L4=0.0423 L5=0.0182  (6.1s)  lr=8.90e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9771 SSIM 0.7448
+epoch  78/120  L_total=0.0072 L1=0.0003 L2=0.0114 L3=0.0054 L4=0.0421 L5=0.0182  (6.0s)  lr=8.54e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9692 SSIM 0.7489
+epoch  79/120  L_total=0.0072 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0420 L5=0.0187  (6.0s)  lr=8.19e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9686 SSIM 0.7433
+epoch  80/120  L_total=0.0072 L1=0.0004 L2=0.0114 L3=0.0054 L4=0.0421 L5=0.0178  (6.0s)  lr=7.84e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9821 SSIM 0.7480
+epoch  81/120  L_total=0.0072 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0419 L5=0.0184  (6.0s)  lr=7.50e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9974 SSIM 0.7468   <- best eval15 PSNR so far
+epoch  82/120  L_total=0.0072 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0419 L5=0.0185  (6.0s)  lr=7.16e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9937 SSIM 0.7471
+epoch  83/120  L_total=0.0072 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0420 L5=0.0179  (6.0s)  lr=6.83e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9934 SSIM 0.7465
+epoch  84/120  L_total=0.0072 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0420 L5=0.0178  (6.0s)  lr=6.50e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9950 SSIM 0.7479
+epoch  85/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0418 L5=0.0182  (6.1s)  lr=6.18e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0039 SSIM 0.7475   <- best eval15 PSNR so far
+epoch  86/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0418 L5=0.0180  (6.1s)  lr=5.87e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9866 SSIM 0.7462
+epoch  87/120  L_total=0.0072 L1=0.0004 L2=0.0114 L3=0.0054 L4=0.0417 L5=0.0177  (6.1s)  lr=5.56e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0073 SSIM 0.7481   <- best eval15 PSNR so far
+epoch  88/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0418 L5=0.0178  (6.1s)  lr=5.26e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9848 SSIM 0.7463
+epoch  89/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0417 L5=0.0178  (6.2s)  lr=4.96e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0228 SSIM 0.7492   <- best eval15 PSNR so far
+epoch  90/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0417 L5=0.0177  (6.1s)  lr=4.67e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0074 SSIM 0.7496
+epoch  91/120  L_total=0.0071 L1=0.0004 L2=0.0114 L3=0.0053 L4=0.0417 L5=0.0176  (6.1s)  lr=4.39e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0093 SSIM 0.7493
+epoch  92/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0416 L5=0.0180  (6.1s)  lr=4.12e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0097 SSIM 0.7473
+epoch  93/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0054 L4=0.0416 L5=0.0177  (6.1s)  lr=3.85e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0111 SSIM 0.7476
+epoch  94/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0053 L4=0.0417 L5=0.0175  (6.1s)  lr=3.59e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0037 SSIM 0.7477
+epoch  95/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0416 L5=0.0177  (6.1s)  lr=3.34e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0028 SSIM 0.7474
+epoch  96/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0053 L4=0.0416 L5=0.0174  (6.0s)  lr=3.10e-04  |  eval15 (authors' protocol, hold, display only) PSNR 19.9931 SSIM 0.7450
+epoch  97/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0416 L5=0.0174  (6.0s)  lr=2.86e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0028 SSIM 0.7476
+epoch  98/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0053 L4=0.0415 L5=0.0178  (6.0s)  lr=2.64e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0140 SSIM 0.7473
+epoch  99/120  L_total=0.0071 L1=0.0004 L2=0.0113 L3=0.0053 L4=0.0416 L5=0.0173  (6.0s)  lr=2.42e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0147 SSIM 0.7484
+epoch 100/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0416 L5=0.0175  (6.0s)  lr=2.21e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0074 SSIM 0.7469
+epoch 101/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0175  (6.0s)  lr=2.01e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0070 SSIM 0.7478
+epoch 102/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0175  (6.0s)  lr=1.82e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0099 SSIM 0.7478
+epoch 103/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0416 L5=0.0172  (6.1s)  lr=1.63e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0213 SSIM 0.7482
+epoch 104/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0175  (6.1s)  lr=1.46e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0062 SSIM 0.7469
+epoch 105/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0175  (6.1s)  lr=1.30e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0100 SSIM 0.7469
+epoch 106/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0174  (6.1s)  lr=1.14e-04  |  eval15 (authors' protocol, hold, display only) PSNR 20.0155 SSIM 0.7467
+epoch 107/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0416 L5=0.0172  (6.1s)  lr=9.96e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0230 SSIM 0.7483   <- best eval15 PSNR so far
+epoch 108/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0177  (6.1s)  lr=8.60e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0130 SSIM 0.7475
+epoch 109/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0174  (6.1s)  lr=7.34e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0153 SSIM 0.7474
+epoch 110/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0173  (6.1s)  lr=6.18e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0199 SSIM 0.7479
+epoch 111/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0172  (6.1s)  lr=5.11e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0202 SSIM 0.7479
+epoch 112/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0176  (6.1s)  lr=4.14e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0158 SSIM 0.7478
+epoch 113/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0175  (6.1s)  lr=3.28e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0182 SSIM 0.7478
+epoch 114/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0415 L5=0.0171  (6.1s)  lr=2.51e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0172 SSIM 0.7481
+epoch 115/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0174  (6.1s)  lr=1.85e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0174 SSIM 0.7481
+epoch 116/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0175  (6.1s)  lr=1.28e-05  |  eval15 (authors' protocol, hold, display only) PSNR 20.0175 SSIM 0.7480
+epoch 117/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0173  (6.1s)  lr=8.22e-06  |  eval15 (authors' protocol, hold, display only) PSNR 20.0176 SSIM 0.7479
+epoch 118/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0174  (6.1s)  lr=4.62e-06  |  eval15 (authors' protocol, hold, display only) PSNR 20.0179 SSIM 0.7479
+epoch 119/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0172  (6.1s)  lr=2.06e-06  |  eval15 (authors' protocol, hold, display only) PSNR 20.0173 SSIM 0.7479
+epoch 120/120  L_total=0.0071 L1=0.0004 L2=0.0112 L3=0.0053 L4=0.0414 L5=0.0174  (6.0s)  lr=5.14e-07  |  eval15 (authors' protocol, hold, display only) PSNR 20.0173 SSIM 0.7479

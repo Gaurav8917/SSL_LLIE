@@ -52,6 +52,7 @@ def parse_args():
     p.add_argument("--grad_clip", type=float, default=1.0, help="max gradient norm")
     p.add_argument("--patch_size", type=int, default=256, help="training images are resized to patch_size x patch_size")
     p.add_argument("--num_workers", type=int, default=0, help="0 is enough: the images are already in memory")
+    p.add_argument("--train_on_raw", action="store_true", help="diagnostic: train on the original dark images (no cleaning); testing still cleans")
     p.add_argument("--panel_image", default="493.png", help="eval15 image shown in the comparison panel")
     p.add_argument("--panel_every", type=int, default=10, help="add one panel tile every N epochs")
     p.add_argument("--save_every", type=int, default=10, help="also keep a checkpoint every N epochs")
@@ -67,9 +68,10 @@ def main():
     test_low, test_high = os.path.join(args.lol_dir, "eval15", "low"), os.path.join(args.lol_dir, "eval15", "high")
     os.makedirs(args.out_dir, exist_ok=True)
 
-    # ---- data: all training images, low-light only, cleaned once at native size, then resized ----
-    train_set = CleanedLowLightDataset(low_dir, cfg, args.patch_size, device)
+    # ---- data: all training images, low-light only, cleaned once at native size (unless --train_on_raw), then resized ----
+    train_set = CleanedLowLightDataset(low_dir, cfg, args.patch_size, device, clean_train=not args.train_on_raw)
     set_c(train_set.target_stats, cfg)                              # constant c of the target F, then fixed
+    print("Training input: " + ("ORIGINAL dark images (no cleaning); testing still cleans" if args.train_on_raw else "cleaned images J"))
     loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers,
                         pin_memory=(device.type == "cuda"), drop_last=False)
 
@@ -103,7 +105,7 @@ def main():
         t0, meters = time.time(), {}
         for batch in tqdm(loader, desc=f"epoch {epoch}/{args.epochs}", leave=False):
             low = batch["low"].to(device, non_blocking=True)
-            terms = total_loss(model(low), low, cfg)               # the loss uses the cleaned low-light image J only
+            terms = total_loss(model(low), low, cfg)               # the loss uses the low-light training image only
             optimizer.zero_grad(set_to_none=True)
             terms["L_total"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)

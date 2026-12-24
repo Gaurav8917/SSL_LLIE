@@ -1,5 +1,7 @@
 """Training data: ONLY the low-light images are opened (self-supervised). Each image is cleaned at its NATIVE size (clean.py),
-then resized to size x size (bicubic). This is done once, before training, and kept in memory. Testing uses the native size."""
+then resized to size x size (bicubic). This is done once, before training, and kept in memory. Testing uses the native size.
+With clean_train=False (diagnostic run, --train_on_raw) the network trains on the ORIGINAL dark images, resized exactly as in
+fixing_model_phase; the constant c is still measured on the cleaned images, and testing still cleans."""
 import os
 
 import numpy as np
@@ -40,15 +42,19 @@ def resize_bicubic(image: torch.Tensor, size: int) -> torch.Tensor:
 
 
 class CleanedLowLightDataset(Dataset):
-    """Cleaned low-light training images J in memory. `target_stats` holds what target.set_c needs (measured at native size)."""
+    """Low-light training images in memory: cleaned J (default) or original I (clean_train=False).
+    `target_stats` holds what target.set_c needs (always measured on J at native size, so c does not depend on the switch)."""
 
-    def __init__(self, low_dir: str, cfg: Config, size: int = 256, device="cpu"):
+    def __init__(self, low_dir: str, cfg: Config, size: int = 256, device="cpu", clean_train: bool = True):
         self.names, self.images, self.target_stats = list_names(low_dir), [], []
-        for n in tqdm(self.names, desc="cleaning the training images", leave=False):
+        for n in tqdm(self.names, desc="preparing the training images", leave=False):
             J = clean_input(load_image(os.path.join(low_dir, n)).unsqueeze(0).to(device), cfg)
             ratios, old_mean = target_samples(J, cfg)
             self.target_stats.append((ratios.cpu(), old_mean))
-            self.images.append(resize_bicubic(J.squeeze(0).cpu(), size))
+            if clean_train:
+                self.images.append(resize_bicubic(J.squeeze(0).cpu(), size))
+            else:
+                self.images.append(load_image(os.path.join(low_dir, n), size))
 
     def __len__(self):
         return len(self.images)

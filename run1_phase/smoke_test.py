@@ -11,7 +11,7 @@ from PIL import Image
 
 from .clean import clean_input, haar_merge, haar_split
 from .config import Config
-from .data import CleanedLowLightDataset
+from .data import CleanedLowLightDataset, load_image
 from .model import Phase6Net
 from .prep import build_start
 from .target import set_c, target_samples
@@ -68,7 +68,18 @@ def main():
         for k, name in enumerate(("493.png", "1.png")):
             save("eval15/low", name, clean_scene(64, 96, k))
             save("eval15/high", name, 4 * clean_scene(64, 96, k))
-        assert len(CleanedLowLightDataset(os.path.join(root, "our485/low"), cfg, 64)) == 4
+        low = os.path.join(root, "our485/low")
+        cleaned, raw = CleanedLowLightDataset(low, cfg, 64), CleanedLowLightDataset(low, cfg, 64, clean_train=False)
+        assert len(cleaned) == 4 and len(raw) == 4
+        assert torch.equal(raw[0]["low"], load_image(os.path.join(low, raw.names[0]), 64))      # untouched input
+        assert not torch.equal(raw[0]["low"], cleaned[0]["low"])
+        assert all(torch.equal(a[0], b[0]) for a, b in zip(raw.target_stats, cleaned.target_stats))   # same c either way
+        raw_run = os.path.join(root, "run_raw")
+        r = subprocess.run([sys.executable, "-m", "run1_phase.train", "--lol_dir", root, "--out_dir", raw_run, "--epochs", "1", "--batch_size", "2",
+                            "--patch_size", "64", "--device", "cpu", "--train_on_raw"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-2000:]
+        assert "ORIGINAL dark images" in r.stdout and json.load(open(os.path.join(raw_run, "config.json")))["args"]["train_on_raw"]
+        print("train_on_raw ok")
         run = os.path.join(root, "run")
         for cmd in (["run1_phase.train", "--lol_dir", root, "--out_dir", run, "--epochs", "2", "--batch_size", "2", "--patch_size", "64", "--panel_every", "1", "--device", "cpu"],
                     ["run1_phase.inference", "--checkpoint", os.path.join(run, "last.pth"), "--input_dir", os.path.join(root, "eval15/low"),

@@ -38,3 +38,9 @@ Gate: PSNR >= +0.10 dB and SSIM >= +0.005 over the baseline (best with best, las
 ## To disclose in the paper
 eval15 was used to compare these settings and is shown during training; `best_eval15.pth` is selected on it, so report the last epoch next to it.
 Credits: wavelet soft thresholding (Donoho), cycle spinning (Coifman and Donoho), log-average brightness (Reinhard et al.), atan curve (Singh and Bhandari 2025), noise estimate (Immerkaer).
+
+## Diagnostic switch: `--train_on_raw`
+Trains on the original dark images (no wavelet cleaning); testing still cleans. The target F and c are unchanged.
+Purpose: to check whether cleaning during training is why the network learns less colour correction. Not a result yet.
+
+    python -m run1_phase.train --lol_dir <LOL root> --out_dir <output folder> --lr 3e-3 --train_on_raw

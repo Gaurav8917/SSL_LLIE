@@ -33,6 +33,8 @@ def main():
     p.add_argument("--out_dir", required=True)
     p.add_argument("--paired", nargs="*", default=[], help="name=low_dir,high_dir")
     p.add_argument("--unpaired", nargs="*", default=[], help="name=dir")
+    p.add_argument("--keep_format", action="store_true",
+                   help="unpaired sets: save in the input's own format, as the S2UNet authors' test.py does (jpg -> JPEG)")
     p.add_argument("--checkpoint", default=DEFAULT_CKPT)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = p.parse_args()
@@ -67,9 +69,11 @@ def main():
             report(f"SKIPPED {name}: folder not found")
             continue
         src = image_dir(path)
+        types = sorted({os.path.splitext(f)[1].lower() for f in os.listdir(src) if f.lower().endswith(EXT)})
+        report(f"{name}: input types {types}, outputs saved as " + ("the same type" if a.keep_format else "png"))
         for arm, enhance in arms.items():
             out = output(arm, name)
-            n, _, _ = run_folder(enhance, src, out, device)
+            n, _, _ = run_folder(enhance, src, out, device, keep_format=a.keep_format)
             m = score_folder(out, src, device=a.device)
             report(f"{name:6s} {arm:9s} " + "  ".join(f"{k.upper()} {v:.3f}" for k, v in m.items()) + f"  ({n} images)")
 

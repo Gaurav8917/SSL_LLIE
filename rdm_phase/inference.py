@@ -62,8 +62,8 @@ def build(clean: str, target: str, checkpoint: str, rdm_dir: str, device):
     return enhance
 
 
-def run_folder(enhance, input_dir, output_dir, device, high_dir=None, save_clean_dir=None):
-    """Enhances every image of input_dir and saves PNG files. Returns (number of images, PSNR, SSIM); PSNR / SSIM are None without high_dir."""
+def run_folder(enhance, input_dir, output_dir, device, high_dir=None, save_clean_dir=None, keep_format=False):
+    """Enhances every image of input_dir and saves PNG files (keep_format=True: the input's own file name and format). Returns (number of images, PSNR, SSIM); PSNR / SSIM are None without high_dir."""
     for d in (output_dir, save_clean_dir):
         if d:
             os.makedirs(d, exist_ok=True)
@@ -79,7 +79,7 @@ def run_folder(enhance, input_dir, output_dir, device, high_dir=None, save_clean
         out, J = enhance(load_image(os.path.join(input_dir, n)).unsqueeze(0).to(device))
         u8 = to_uint8(out)
         png = os.path.splitext(n)[0] + ".png"
-        Image.fromarray(u8).save(os.path.join(output_dir, png))
+        Image.fromarray(u8).save(os.path.join(output_dir, n if keep_format else png))
         if save_clean_dir:
             Image.fromarray(to_uint8(J)).save(os.path.join(save_clean_dir, png))
         if refs:

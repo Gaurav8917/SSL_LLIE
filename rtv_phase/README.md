@@ -25,3 +25,7 @@ Static RTV learns nothing. Learnable RTV is a later step. **Not yet measured on 
 ## Known limits
 - Scenes with large lamps: the 99.5 % scaling stops helping, so more texture can stay in L.
 - Noise in reflectance is much stronger in dark areas; RDM may clean it unevenly.
+
+## Loss 2 choice
+
+`train.py --anchor pixel|none|patch` (default `pixel`, the old loss). `none` removes loss 2. `patch` compares 8 x 8 averages (`--anchor_patch`). Not yet run on real data.

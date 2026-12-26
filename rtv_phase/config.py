@@ -32,6 +32,8 @@ class Config:
     # ---- five losses (same as baseline) ----
     w1: float = 1.0                   # reconstruction weight
     w2: float = 0.15                  # brightness anchor weight
+    anchor: str = "pixel"             # loss 2: "pixel" (old), "none" (removed) or "patch"
+    anchor_patch: int = 8             # patch size in pixels for "patch"
     w3: float = 0.1                   # illumination smoothness weight
     theta: float = 0.1                # edge weight inside the illumination smoothness
     w3_mean_k: int = 5                # mean filter before that edge weight

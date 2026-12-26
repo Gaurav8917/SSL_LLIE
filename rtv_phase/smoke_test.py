@@ -1,5 +1,6 @@
 """CPU test on made-up images:  python -m rtv_phase.smoke_test"""
 import os                                                      # paths
+from dataclasses import replace                                # copy settings
 import subprocess                                              # run the scripts
 import sys                                                     # python executable
 import tempfile                                                # temporary folder
@@ -8,6 +9,9 @@ import numpy as np                                             # arrays
 import torch                                                   # tensors
 from PIL import Image                                          # write images
 
+from run1_phase.losses import total_loss                       # original loss, for comparison
+
+from .anchor import loss_total, patch_anchor                   # loss 2 choices
 from .config import Config                                     # settings
 from .rtv import diff_x, diff_x_t, diff_y, diff_y_t, illumination, reflectance, solve, weight   # pieces under test
 from .start import build_start                                 # start state
@@ -55,6 +59,14 @@ def main():
     assert torch.allclose((st["R_start"] * st["L_start"])[free], img[free], atol=1e-4)   # start rebuilds J
     assert torch.equal(st["L0"], L.clamp_min(cfg.l_floor))                          # noise map uses the real gain F / L
     print("RTV removes stripes, keeps the edge; start state is consistent")
+    check = Config(c_target=1.2, w4=0.1, w5=0.1)                                    # any weights for the test
+    out = {**build_start(img, L, check), "R": st["R_start"] * 0.9, "L": st["L_start"]}   # a made-up output
+    full = loss_total(out, img, check)                                              # old loss
+    gone = loss_total(out, img, replace(check, anchor="none"))                      # loss 2 removed
+    same = total_loss(out, img, check)                                              # original function
+    assert torch.allclose(full, same["L_total"]) and torch.allclose(full - gone, check.w2 * same["L2"])   # only loss 2 differs
+    assert torch.allclose(patch_anchor(out["R"], out["R"].max(dim=1, keepdim=True)[0], 8), torch.tensor(0.0))   # zero when equal
+    print("loss 2 switch changes only loss 2")
     with tempfile.TemporaryDirectory() as root:                                     # tiny fake dataset
         def save(sub, name, t):
             os.makedirs(os.path.join(root, sub), exist_ok=True)                     # folder
@@ -75,6 +87,9 @@ def main():
         for target in ("old", "stable"):                                            # both formulas
             run("rtv_phase.train", "--lol_dir", root, "--rdm_dir", rd, "--out_dir", run_dir, "--epochs", "2",
                 "--batch_size", "2", "--patch_size", "64", "--target", target, "--device", "cpu")
+        for anchor in ("none", "patch"):                                            # loss 2 choices
+            run("rtv_phase.train", "--lol_dir", root, "--rdm_dir", rd, "--out_dir", os.path.join(root, anchor), "--epochs", "2",
+                "--batch_size", "2", "--patch_size", "64", "--anchor", anchor, "--device", "cpu")
         run("rtv_phase.evaluate", "--run_dir", run_dir, "--out_dir", os.path.join(root, "eval"), "--device", "cpu",
             "--paired", f"v1={root}/eval15/low,{root}/eval15/high")
         run("rtv_phase.preview", "--lol_dir", root, "--out", os.path.join(root, "p.png"), "--c_images", "4", "--device", "cpu")

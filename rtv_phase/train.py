@@ -11,9 +11,9 @@ import numpy as np                                             # averages
 import torch                                                   # tensors
 
 from run1_phase.data import load_image, resize_bicubic         # image reading and resizing
-from run1_phase.losses import total_loss                       # five losses, unchanged
 from run1_phase.monitor import score, to_uint8                 # authors' PSNR / SSIM
 
+from .anchor import loss_total                                 # five losses with a selectable loss 2
 from .common import clean_image, decompose_folder              # RTV and RDM steps
 from .config import Config                                     # settings
 from .model import RtvNet                                      # start state + U-Net
@@ -32,11 +32,13 @@ def main():   # command-line entry
     p.add_argument("--weight_decay", type=float, default=0.01)                     # baseline value
     p.add_argument("--patch_size", type=int, default=256)                          # training size
     p.add_argument("--target", choices=("stable", "old"), default="stable")        # brightness formula
+    p.add_argument("--anchor", choices=("pixel", "none", "patch"), default="pixel")   # loss 2 choice
+    p.add_argument("--anchor_patch", type=int, default=8)                          # patch size for "patch"
     p.add_argument("--seed", type=int, default=0)                                  # repeatable run
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")   # GPU if present
     a = p.parse_args()                                                             # read options
     torch.manual_seed(a.seed)                                                      # fix randomness
-    device, cfg = torch.device(a.device), Config(target=a.target)                  # device and settings
+    device, cfg = torch.device(a.device), Config(target=a.target, anchor=a.anchor, anchor_patch=a.anchor_patch)   # device and settings
     os.makedirs(a.out_dir, exist_ok=True)                                          # output folder
 
     rdm = ReflectanceRDM(cfg.r_max).to(device).eval()                              # denoiser, frozen
@@ -60,7 +62,7 @@ def main():   # command-line entry
     L_all = torch.stack([s[1] for s in small])                                     # all illuminations
     first = [(J_all[i:i + 1].to(device), L_all[i:i + 1].to(device)) for i in range(min(cfg.balance_images, len(small)))]
     w4, w5 = set_weights(first, cfg)                                               # loss weights 4 and 5
-    print(f"w4={w4:.4f}  w5={w5:.4f}", flush=True)                                 # show
+    print(f"w4={w4:.4f}  w5={w5:.4f}  anchor={cfg.anchor}", flush=True)             # show
 
     model = RtvNet(cfg).to(device)                                                 # new U-Net
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.weight_decay)     # optimiser
@@ -82,12 +84,12 @@ def main():   # command-line entry
         model.train()                                                              # training mode
         for idx in torch.randperm(len(small)).split(a.batch_size):                 # shuffled batches
             J, L = J_all[idx].to(device), L_all[idx].to(device)                    # one batch
-            terms = total_loss(model(J, L), J, cfg)                                # losses use dark data only
+            loss = loss_total(model(J, L), J, cfg)                                 # losses use dark data only
             opt.zero_grad(set_to_none=True)                                        # clear gradients
-            terms["L_total"].backward()                                            # compute gradients
+            loss.backward()                                                        # compute gradients
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)                # limit step size
             opt.step()                                                             # update U-Net
-            total += terms["L_total"].item() * len(idx)                            # collect loss
+            total += loss.item() * len(idx)                            # collect loss
         sched.step()                                                               # next learning rate
         model.eval()                                                               # test mode
         scores = [score(to_uint8(model.enhance(J, L)), gt, device) for J, L, gt in tests]   # eval15 scores
